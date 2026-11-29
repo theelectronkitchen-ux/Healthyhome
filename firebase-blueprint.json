@@ -1,0 +1,322 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized admin record granting administrative access.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Core authenticated user account with role and bilingual preference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["PATIENT", "NURSE"] },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "preferredLanguage": { "type": "string", "enum": ["en", "hi"] },
+        "publicCode": { "type": "string" },
+        "registrationComplete": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "displayName", "email", "preferredLanguage", "registrationComplete", "createdAt", "updatedAt"]
+    },
+    "PatientProfile": {
+      "title": "PatientProfile",
+      "description": "Patient registration and family member care profile with service address and medical needs.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "patientCode": { "type": "string" },
+        "fullName": { "type": "string" },
+        "age": { "type": "integer" },
+        "gender": { "type": "string", "enum": ["MALE", "FEMALE", "OTHER"] },
+        "mobile": { "type": "string" },
+        "alternateMobile": { "type": "string" },
+        "completeAddress": { "type": "string" },
+        "country": { "type": "string" },
+        "state": { "type": "string" },
+        "district": { "type": "string" },
+        "city": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "mapsLink": { "type": "string" },
+        "serviceRequired": { "type": "string" },
+        "medicalCondition": { "type": "string" },
+        "preferredStartDate": { "type": "string" },
+        "shiftPreference": { "type": "string" },
+        "preferredLanguage": { "type": "string" },
+        "additionalInstructions": { "type": "string" },
+        "govIdType": { "type": "string" },
+        "govIdMasked": { "type": "string" },
+        "govIdHash": { "type": "string" },
+        "consentAccepted": { "type": "boolean" },
+        "registrationStatus": { "type": "string", "enum": ["REGISTERED", "VERIFIED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "patientCode", "fullName", "age", "gender", "mobile", "completeAddress", "country", "state", "district", "city", "pinCode", "serviceRequired", "govIdType", "govIdMasked", "govIdHash", "consentAccepted", "registrationStatus", "createdAt", "updatedAt"]
+    },
+    "CaregiverProfile": {
+      "title": "CaregiverProfile",
+      "description": "Nurse or healthcare professional registration profile with qualifications and admin verification status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "nurseCode": { "type": "string" },
+        "fullName": { "type": "string" },
+        "fatherName": { "type": "string" },
+        "dateOfBirth": { "type": "string" },
+        "gender": { "type": "string", "enum": ["MALE", "FEMALE", "OTHER"] },
+        "mobile": { "type": "string" },
+        "alternateMobile": { "type": "string" },
+        "emergencyContact": { "type": "string" },
+        "completeAddress": { "type": "string" },
+        "profession": { "type": "string" },
+        "councilRegNumber": { "type": "string" },
+        "yearsExperience": { "type": "integer" },
+        "languagesKnown": { "type": "array" },
+        "preferredWorkingArea": { "type": "string" },
+        "expectedSalary": { "type": "integer" },
+        "preferredShift": { "type": "string" },
+        "country": { "type": "string" },
+        "state": { "type": "string" },
+        "district": { "type": "string" },
+        "city": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "mapsLink": { "type": "string" },
+        "govIdType": { "type": "string" },
+        "govIdMasked": { "type": "string" },
+        "govIdHash": { "type": "string" },
+        "consentAccepted": { "type": "boolean" },
+        "verificationStatus": { "type": "string", "enum": ["PENDING", "UNDER_REVIEW", "VERIFIED", "REJECTED"] },
+        "adminRemarks": { "type": "string" },
+        "availableForDuty": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "nurseCode", "fullName", "fatherName", "dateOfBirth", "gender", "mobile", "completeAddress", "profession", "yearsExperience", "languagesKnown", "preferredWorkingArea", "expectedSalary", "preferredShift", "country", "state", "district", "city", "pinCode", "govIdType", "govIdMasked", "govIdHash", "consentAccepted", "verificationStatus", "availableForDuty", "createdAt", "updatedAt"]
+    },
+    "UserDocument": {
+      "title": "UserDocument",
+      "description": "Private uploaded identity, qualification, or medical document metadata with verification workflow.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ownerRole": { "type": "string", "enum": ["PATIENT", "NURSE"] },
+        "relatedProfileId": { "type": "string" },
+        "category": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "localUri": { "type": "string" },
+        "previewBase64": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["PENDING", "UNDER_REVIEW", "VERIFIED", "REJECTED"] },
+        "rejectionRemarks": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "ownerRole", "relatedProfileId", "category", "fileName", "mimeType", "fileSizeBytes", "verificationStatus", "createdAt", "updatedAt"]
+    },
+    "ServiceBooking": {
+      "title": "ServiceBooking",
+      "description": "Home healthcare service booking with mandatory admin approval, nurse allocation, and Phase 1 cash/UPI payment tracking.",
+      "type": "object",
+      "properties": {
+        "bookingCode": { "type": "string" },
+        "userId": { "type": "string" },
+        "patientProfileId": { "type": "string" },
+        "patientName": { "type": "string" },
+        "patientMobile": { "type": "string" },
+        "serviceName": { "type": "string" },
+        "serviceAddress": { "type": "string" },
+        "mapsLink": { "type": "string" },
+        "startDate": { "type": "string" },
+        "preferredShift": { "type": "string" },
+        "durationDays": { "type": "integer" },
+        "medicalRequirements": { "type": "string" },
+        "additionalInstructions": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ADMIN_REVIEW", "APPROVED", "CAREGIVER_ASSIGNED", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "REJECTED", "CANCELLED", "RESCHEDULED"] },
+        "assignedNurseUid": { "type": "string" },
+        "assignedNurseName": { "type": "string" },
+        "assignedNurseCode": { "type": "string" },
+        "adminNotes": { "type": "string" },
+        "serviceAmount": { "type": "integer" },
+        "additionalCharges": { "type": "integer" },
+        "discount": { "type": "integer" },
+        "finalAmount": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "UPI"] },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PENDING_VERIFICATION", "PARTIALLY_PAID", "PAID", "REFUNDED"] },
+        "upiReference": { "type": "string" },
+        "paymentNotes": { "type": "string" },
+        "paymentScreenshotBase64": { "type": "string" },
+        "rating": { "type": "integer" },
+        "reviewComment": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookingCode", "userId", "patientProfileId", "patientName", "patientMobile", "serviceName", "serviceAddress", "startDate", "preferredShift", "durationDays", "status", "assignedNurseUid", "serviceAmount", "additionalCharges", "discount", "finalAmount", "paymentMethod", "paymentStatus", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Nurse duty check-in and check-out record for assigned bookings.",
+      "type": "object",
+      "properties": {
+        "nurseUid": { "type": "string" },
+        "bookingId": { "type": "string" },
+        "bookingCode": { "type": "string" },
+        "patientName": { "type": "string" },
+        "shiftDate": { "type": "string" },
+        "checkInTime": { "type": "string" },
+        "checkOutTime": { "type": "string" },
+        "attendanceStatus": { "type": "string", "enum": ["CHECKED_IN", "CHECKED_OUT"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nurseUid", "bookingId", "bookingCode", "patientName", "shiftDate", "checkInTime", "attendanceStatus", "createdAt", "updatedAt"]
+    },
+    "MedicineOrder": {
+      "title": "MedicineOrder",
+      "description": "Patient medicine order linked to prescription and delivery address.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "orderCode": { "type": "string" },
+        "patientName": { "type": "string" },
+        "deliveryAddress": { "type": "string" },
+        "medicineList": { "type": "string" },
+        "prescriptionDocId": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "DISPATCHED", "DELIVERED", "CANCELLED"] },
+        "estimatedAmount": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "UPI"] },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PENDING_VERIFICATION", "PAID", "REFUNDED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "orderCode", "patientName", "deliveryAddress", "medicineList", "status", "estimatedAmount", "paymentMethod", "paymentStatus", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Bilingual status notification for patients and nurses.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "titleHi": { "type": "string" },
+        "bodyEn": { "type": "string" },
+        "bodyHi": { "type": "string" },
+        "category": { "type": "string" },
+        "readFlag": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "titleEn", "titleHi", "bodyEn", "bodyHi", "category", "readFlag", "createdAt"]
+    },
+    "SupportComplaint": {
+      "title": "SupportComplaint",
+      "description": "Customer support request or complaint ticket.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userRole": { "type": "string", "enum": ["PATIENT", "NURSE"] },
+        "subject": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_REVIEW", "RESOLVED"] },
+        "adminResolution": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userRole", "subject", "description", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative and security action log.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "targetCollection": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorRole", "action", "targetCollection", "targetId", "summary", "createdAt"]
+    },
+    "CompanySettings": {
+      "title": "CompanySettings",
+      "description": "Admin-managed company profile, contact info, and Phase 1 UPI payment details.",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string" },
+        "tagline": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "website": { "type": "string" },
+        "upiId": { "type": "string" },
+        "upiPayeeName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyName", "tagline", "address", "phone", "email", "website", "upiId", "upiPayeeName", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin records."
+    },
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User account profiles keyed by Firebase Auth UID."
+    },
+    "/patient_profiles/{patientId}": {
+      "schema": { "$ref": "#/entities/PatientProfile" },
+      "description": "Registered patient and family member profiles."
+    },
+    "/caregiver_profiles/{nurseId}": {
+      "schema": { "$ref": "#/entities/CaregiverProfile" },
+      "description": "Registered nurse and healthcare professional profiles."
+    },
+    "/documents/{docId}": {
+      "schema": { "$ref": "#/entities/UserDocument" },
+      "description": "Private uploaded identity, qualification, and medical document records."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/ServiceBooking" },
+      "description": "Healthcare service bookings with mandatory admin approval and Phase 1 payment tracking."
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Caregiver duty attendance check-in/out logs."
+    },
+    "/medicine_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/MedicineOrder" },
+      "description": "Patient medicine orders linked to prescriptions."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Bilingual status change notifications."
+    },
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/SupportComplaint" },
+      "description": "Support inquiries and complaints."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable security and administrative audit logs."
+    },
+    "/company_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CompanySettings" },
+      "description": "Company contact details and Phase 1 UPI settings."
+    }
+  }
+}

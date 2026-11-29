@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Healthy Home</string>
+    <string name="company_name">Healthy Home Healthcare</string>
+    <string name="company_tagline">Your Health Comes First!</string>
+    <string name="company_est">Serving Ranchi Since 2019</string>
+    <string name="company_address">Raj Complex, Kanke Road, Ranchi, Jharkhand, India</string>
+    <string name="company_phone">+91 8210540780</string>
+    <string name="company_email">healthyhomehealthcare24@gmail.com</string>
+    <string name="company_website">https://healthyhomehealthc.wixsite.com/website</string>
+    <string name="role_patient">I am a Patient</string>
+    <string name="role_nurse">I am a Nurse</string>
+    <string name="sign_in_google">Continue with Google</string>
+    <string name="language_english">English</string>
+    <string name="language_hindi">हिन्दी</string>
+    <string name="booking_pending_notice">All new bookings remain PENDING until reviewed and approved by an authorized admin.</string>
+    <string name="nurse_pending_notice">Nurse registrations require admin document verification before receiving patient assignments.</string>
+    <string name="upi_pending_notice">UPI payments remain PENDING VERIFICATION until verified by an authorized admin.</string>
+</resources>

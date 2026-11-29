@@ -1,0 +1,6 @@
+{
+  "name": "Healthy Home",
+  "description": "Healthy Home Healthcare — Bilingual home nursing, patient & caregiver registration, booking workflow, payment tracking, and admin management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

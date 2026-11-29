@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Healthy Home</string>
+    <string name="company_name">हेल्दी होम हेल्थकेयर</string>
+    <string name="company_tagline">आपका स्वास्थ्य सर्वोपरि है!</string>
+    <string name="company_est">2019 से राँची की विश्वसनीय सेवा</string>
+    <string name="company_address">राज कॉम्प्लेक्स, कांके रोड, राँची, झारखंड, भारत</string>
+    <string name="company_phone">+91 8210540780</string>
+    <string name="company_email">healthyhomehealthcare24@gmail.com</string>
+    <string name="company_website">https://healthyhomehealthc.wixsite.com/website</string>
+    <string name="role_patient">मैं मरीज हूँ</string>
+    <string name="role_nurse">मैं नर्स हूँ</string>
+    <string name="sign_in_google">Google के साथ जारी रखें</string>
+    <string name="language_english">English</string>
+    <string name="language_hindi">हिन्दी</string>
+    <string name="booking_pending_notice">सभी नई बुकिंग तब तक लंबित (PENDING) रहेंगी जब तक अधिकृत एडमिन उन्हें स्वीकृत न कर दे।</string>
+    <string name="nurse_pending_notice">नर्स पंजीकरण के बाद एडमिन द्वारा दस्तावेज़ सत्यापन आवश्यक है।</string>
+    <string name="upi_pending_notice">UPI भुगतान एडमिन सत्यापन के बाद ही पूर्ण (PAID) माना जाएगा।</string>
+</resources>

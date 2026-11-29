@@ -1,0 +1,1537 @@
+package com.example.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.Medication
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.model.HealthcareCatalog
+import com.example.data.model.PatientProfile
+import com.example.data.model.PendingDocumentDraft
+import com.example.data.model.ServiceBooking
+import com.example.data.util.DeviceMediaHelper
+import com.example.i18n.AppLanguage
+import com.example.i18n.appStrings
+import com.example.ui.components.BookingWorkflowStepper
+import com.example.ui.components.CompanyContactCard
+import com.example.ui.components.DropdownField
+import com.example.ui.components.LanguageTogglePill
+import com.example.ui.components.LocationCaptureField
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.StatusBadge
+import com.example.ui.viewmodel.HealthyHomeViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PatientDashboardScreen(
+    viewModel: HealthyHomeViewModel,
+    currentLanguage: AppLanguage,
+    onToggleLanguage: () -> Unit,
+    onAddFamilyPatient: () -> Unit,
+    onOpenAdminPortal: (() -> Unit)?,
+    onSignOut: () -> Unit
+) {
+    val s = appStrings()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val patients by viewModel.patientProfiles.collectAsStateWithLifecycle()
+    val bookings by viewModel.patientBookings.collectAsStateWithLifecycle()
+    val cachedBookings by viewModel.cachedBookings.collectAsStateWithLifecycle()
+    val documents by viewModel.myDocuments.collectAsStateWithLifecycle()
+    val medicineOrders by viewModel.myMedicineOrders.collectAsStateWithLifecycle()
+    val notifications by viewModel.myNotifications.collectAsStateWithLifecycle()
+    val complaints by viewModel.myComplaints.collectAsStateWithLifecycle()
+    val companySettings by viewModel.companySettings.collectAsStateWithLifecycle()
+    val isBusy by viewModel.busy.collectAsStateWithLifecycle()
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var preselectedService by rememberSaveable { mutableStateOf(HealthcareCatalog.services.first().nameEn) }
+    var showNotificationsSheet by remember { mutableStateOf(false) }
+    var paymentTargetBooking by remember { mutableStateOf<ServiceBooking?>(null) }
+    var reviewTargetBooking by remember { mutableStateOf<ServiceBooking?>(null) }
+    var editingPatient by remember { mutableStateOf<PatientProfile?>(null) }
+    var showComplaintDialog by remember { mutableStateOf(false) }
+
+    val primaryPatient = patients.firstOrNull()
+    val unreadNotifCount = notifications.count { !it.readFlag }
+
+    val profileCompletion = remember(primaryPatient, documents) {
+        if (primaryPatient == null) 0.25f
+        else {
+            var score = 0.5f
+            if (primaryPatient.mapsLink.isNotBlank()) score += 0.15f
+            if (primaryPatient.medicalCondition.isNotBlank()) score += 0.15f
+            if (documents.isNotEmpty()) score += 0.20f
+            score.coerceAtMost(1f)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(s.companyName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (primaryPatient != null) {
+                            Text(
+                                text = "${primaryPatient.patientCode} • ${primaryPatient.city}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    if (onOpenAdminPortal != null) {
+                        IconButton(onClick = onOpenAdminPortal, modifier = Modifier.testTag("switch_to_admin_button")) {
+                            Icon(Icons.Default.AdminPanelSettings, contentDescription = "Admin Dashboard")
+                        }
+                    }
+                    IconButton(
+                        onClick = { showNotificationsSheet = true },
+                        modifier = Modifier.testTag("notifications_bell_button")
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (unreadNotifCount > 0) {
+                                    Badge { Text(unreadNotifCount.toString()) }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.Notifications, contentDescription = "Notifications")
+                        }
+                    }
+                    LanguageTogglePill(
+                        currentLanguage = currentLanguage,
+                        onToggle = onToggleLanguage,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
+                }
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Default.Home, contentDescription = s.navHome) },
+                    label = { Text(s.navHome) }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = { Icon(Icons.Default.LocalHospital, contentDescription = s.navBook) },
+                    label = { Text(s.navBook) }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Default.CalendarMonth, contentDescription = s.navBookings) },
+                    label = { Text(s.navBookings) }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = s.navPayments) },
+                    label = { Text(s.navPayments) }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
+                    icon = { Icon(Icons.Default.Person, contentDescription = s.navProfile) },
+                    label = { Text(s.navProfile) }
+                )
+            }
+        }
+    ) { padding ->
+        when (selectedTab) {
+            0 -> PatientHomeTab(
+                modifier = Modifier.padding(padding),
+                primaryPatient = primaryPatient,
+                profileCompletion = profileCompletion,
+                bookings = bookings,
+                cachedBookingsCount = cachedBookings.size,
+                companySettings = companySettings,
+                onBookService = { serviceName ->
+                    preselectedService = serviceName
+                    selectedTab = 1
+                },
+                onOpenBookings = { selectedTab = 2 },
+                onOpenPayments = { selectedTab = 3 },
+                onOpenSupport = { showComplaintDialog = true }
+            )
+
+            1 -> PatientBookServiceTab(
+                modifier = Modifier.padding(padding),
+                patients = patients,
+                initialService = preselectedService,
+                isBusy = isBusy,
+                onAddFamilyPatient = onAddFamilyPatient,
+                onMessage = viewModel::showToast,
+                onCreateBooking = { patient, service, addr, maps, date, shift, days, medReq, instr, payMethod, amount ->
+                    viewModel.createBooking(
+                        patient, service, addr, maps, date, shift, days,
+                        medReq, instr, payMethod, amount
+                    ) {
+                        selectedTab = 2
+                    }
+                }
+            )
+
+            2 -> PatientBookingsTab(
+                modifier = Modifier.padding(padding),
+                bookings = bookings,
+                onCancelBooking = viewModel::cancelBooking,
+                onPayBooking = { paymentTargetBooking = it },
+                onReviewBooking = { reviewTargetBooking = it }
+            )
+
+            3 -> PatientPaymentsAndMedicineTab(
+                modifier = Modifier.padding(padding),
+                bookings = bookings,
+                medicineOrders = medicineOrders,
+                companySettings = companySettings,
+                primaryPatient = primaryPatient,
+                isBusy = isBusy,
+                onCopyUpi = { upi ->
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("UPI ID", upi))
+                    viewModel.showToast(s.t("UPI ID copied: $upi", "UPI आईडी कॉपी किया गया: $upi"))
+                },
+                onSubmitBookingPayment = { paymentTargetBooking = it },
+                onPlaceMedicineOrder = { name, addr, meds, rxDraft, notes, payMethod, done ->
+                    viewModel.createMedicineOrder(name, addr, meds, rxDraft, notes, payMethod, done)
+                },
+                onMessage = viewModel::showToast
+            )
+
+            4 -> PatientProfileTab(
+                modifier = Modifier.padding(padding),
+                patients = patients,
+                documents = documents,
+                complaints = complaints,
+                companySettings = companySettings,
+                onAddFamilyPatient = onAddFamilyPatient,
+                onEditPatient = { editingPatient = it },
+                onUploadDoc = { draft ->
+                    val pid = primaryPatient?.id ?: viewModel.currentUserId
+                    viewModel.uploadAdditionalDocument("PATIENT", pid, draft)
+                },
+                onDeleteDoc = viewModel::deleteDocument,
+                onOpenSupport = { showComplaintDialog = true },
+                onMessage = viewModel::showToast,
+                onSignOut = onSignOut
+            )
+        }
+    }
+
+    // Notifications Dialog
+    if (showNotificationsSheet) {
+        AlertDialog(
+            onDismissRequest = { showNotificationsSheet = false },
+            title = { Text(s.t("Notifications", "सूचनाएँ")) },
+            text = {
+                if (notifications.isEmpty()) {
+                    Text(s.t("No notifications yet.", "अभी कोई सूचना नहीं है।"))
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.height(300.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(notifications, key = { it.id }) { n ->
+                            Card(
+                                onClick = { if (!n.readFlag) viewModel.markNotificationRead(n.id) },
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (n.readFlag) MaterialTheme.colorScheme.surface
+                                    else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                )
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(if (s.isHi) n.titleHi else n.titleEn, style = MaterialTheme.typography.titleSmall)
+                                    Text(if (s.isHi) n.bodyHi else n.bodyEn, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showNotificationsSheet = false }) { Text(s.close) }
+            }
+        )
+    }
+
+    // Payment Proof Submission Dialog (Phase 1: Cash / UPI with Admin Verification)
+    paymentTargetBooking?.let { booking ->
+        var method by remember(booking.id) { mutableStateOf(booking.paymentMethod) }
+        var upiRef by remember(booking.id) { mutableStateOf(booking.upiReference) }
+        var notes by remember(booking.id) { mutableStateOf("") }
+        var screenshotB64 by remember(booking.id) { mutableStateOf("") }
+        var screenshotName by remember(booking.id) { mutableStateOf("") }
+
+        val screenshotPicker = rememberLauncherForActivityResult(
+            ActivityResultContracts.PickVisualMedia()
+        ) { uri: Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    val res = DeviceMediaHelper.extractDocumentDraft(context, uri, "UPI_SCREENSHOT")
+                    res.onSuccess {
+                        screenshotB64 = it.previewBase64
+                        screenshotName = it.fileName
+                    }.onFailure { viewModel.showToast(it.localizedMessage ?: "Failed to attach screenshot") }
+                }
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { paymentTargetBooking = null },
+            title = { Text(s.t("Submit Payment (${booking.bookingCode})", "भुगतान जमा करें (${booking.bookingCode})")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "${s.t("Payable Amount", "देय राशि")}: ₹${booking.finalAmount}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Company UPI ID: ${companySettings.upiId}", style = MaterialTheme.typography.labelLarge)
+                            Text(s.upiPendingBanner, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = method == "UPI", onClick = { method = "UPI" }, label = { Text("UPI") })
+                        FilterChip(selected = method == "CASH", onClick = { method = "CASH" }, label = { Text(s.t("Cash", "नकद (Cash)")) })
+                    }
+                    if (method == "UPI") {
+                        OutlinedTextField(
+                            value = upiRef,
+                            onValueChange = { upiRef = it },
+                            label = { Text(s.t("UPI Transaction / UTR Reference *", "UPI ट्रांज़ैक्शन / UTR नंबर *")) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("upi_reference_input")
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                screenshotPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (screenshotName.isBlank()) s.t("Attach Payment Screenshot (Optional)", "भुगतान स्क्रीनशॉट संलग्न करें (वैकल्पिक)")
+                                else "Attached: $screenshotName",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text(s.t("Payment Notes", "भुगतान टिप्पणी")) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (method == "UPI" && upiRef.trim().length < 4) {
+                            viewModel.showToast(s.t("Enter UPI transaction reference number.", "कृपया UPI ट्रांज़ैक्शन नंबर दर्ज करें।"))
+                        } else {
+                            viewModel.submitPaymentProof(
+                                bookingId = booking.id,
+                                paymentMethod = method,
+                                upiReference = upiRef,
+                                screenshotBase64 = screenshotB64,
+                                notes = notes
+                            ) { paymentTargetBooking = null }
+                        }
+                    },
+                    enabled = !isBusy
+                ) { Text(s.submit) }
+            },
+            dismissButton = {
+                TextButton(onClick = { paymentTargetBooking = null }) { Text(s.cancel) }
+            }
+        )
+    }
+
+    // Review Dialog for Completed Bookings
+    reviewTargetBooking?.let { booking ->
+        var rating by remember { mutableIntStateOf(5) }
+        var comment by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { reviewTargetBooking = null },
+            title = { Text(s.t("Rate Care Service", "सेवा की समीक्षा करें")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        (1..5).forEach { star ->
+                            IconButton(onClick = { rating = star }) {
+                                Icon(
+                                    Icons.Default.Star,
+                                    contentDescription = "$star stars",
+                                    tint = if (star <= rating) Color(0xFFF59E0B) else MaterialTheme.colorScheme.outlineVariant
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = comment,
+                        onValueChange = { comment = it },
+                        label = { Text(s.t("Share your feedback", "अपना अनुभव लिखें")) },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.submitReview(booking.id, rating, comment)
+                    reviewTargetBooking = null
+                }) { Text(s.submit) }
+            },
+            dismissButton = {
+                TextButton(onClick = { reviewTargetBooking = null }) { Text(s.cancel) }
+            }
+        )
+    }
+
+    // Edit Patient Profile Dialog
+    editingPatient?.let { p ->
+        var name by remember(p.id) { mutableStateOf(p.fullName) }
+        var age by remember(p.id) { mutableStateOf(p.age.toString()) }
+        var mobile by remember(p.id) { mutableStateOf(p.mobile) }
+        var alt by remember(p.id) { mutableStateOf(p.alternateMobile) }
+        var address by remember(p.id) { mutableStateOf(p.completeAddress) }
+        var city by remember(p.id) { mutableStateOf(p.city) }
+        var district by remember(p.id) { mutableStateOf(p.district) }
+        var state by remember(p.id) { mutableStateOf(p.state) }
+        var pin by remember(p.id) { mutableStateOf(p.pinCode) }
+        var cond by remember(p.id) { mutableStateOf(p.medicalCondition) }
+        var instr by remember(p.id) { mutableStateOf(p.additionalInstructions) }
+
+        AlertDialog(
+            onDismissRequest = { editingPatient = null },
+            title = { Text(s.t("Edit Patient Profile", "मरीज प्रोफ़ाइल संपादित करें")) },
+            text = {
+                LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        OutlinedTextField(name, { name = it }, label = { Text(s.fullName) }, modifier = Modifier.fillMaxWidth())
+                    }
+                    item {
+                        OutlinedTextField(age, { age = it.filter(Char::isDigit).take(3) }, label = { Text(s.ageLabel) }, modifier = Modifier.fillMaxWidth())
+                    }
+                    item {
+                        OutlinedTextField(mobile, { mobile = it.filter(Char::isDigit).take(10) }, label = { Text(s.mobileLabel) }, modifier = Modifier.fillMaxWidth())
+                    }
+                    item {
+                        OutlinedTextField(address, { address = it }, label = { Text(s.completeAddressLabel) }, modifier = Modifier.fillMaxWidth())
+                    }
+                    item {
+                        OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(6) }, label = { Text(s.pinCodeLabel) }, modifier = Modifier.fillMaxWidth())
+                    }
+                    item {
+                        OutlinedTextField(cond, { cond = it }, label = { Text(s.medicalConditionLabel) }, modifier = Modifier.fillMaxWidth())
+                    }
+                    item {
+                        OutlinedTextField(instr, { instr = it }, label = { Text(s.instructionsLabel) }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.updatePatient(
+                        p.id, name, age.toIntOrNull() ?: p.age.toInt(), mobile, alt,
+                        address, city, district, state, pin, p.mapsLink, cond, instr
+                    ) { editingPatient = null }
+                }) { Text(s.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingPatient = null }) { Text(s.cancel) }
+            }
+        )
+    }
+
+    // Support & Complaint Dialog
+    if (showComplaintDialog) {
+        var subject by remember { mutableStateOf("") }
+        var desc by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showComplaintDialog = false },
+            title = { Text(s.t("Customer Support & Complaints", "ग्राहक सहायता एवं शिकायत")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = subject,
+                        onValueChange = { subject = it },
+                        label = { Text(s.t("Subject", "विषय")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = desc,
+                        onValueChange = { desc = it },
+                        label = { Text(s.t("Describe your issue or request", "अपनी समस्या या अनुरोध लिखें")) },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (subject.trim().length >= 2 && desc.trim().length >= 4) {
+                            viewModel.submitComplaint("PATIENT", subject, desc) {
+                                showComplaintDialog = false
+                            }
+                        } else {
+                            viewModel.showToast(s.t("Please fill subject and description.", "कृपया विषय और विवरण भरें।"))
+                        }
+                    },
+                    enabled = !isBusy
+                ) { Text(s.submit) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showComplaintDialog = false }) { Text(s.cancel) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PatientHomeTab(
+    modifier: Modifier,
+    primaryPatient: PatientProfile?,
+    profileCompletion: Float,
+    bookings: List<ServiceBooking>,
+    cachedBookingsCount: Int,
+    companySettings: com.example.data.model.CompanySettings,
+    onBookService: (String) -> Unit,
+    onOpenBookings: () -> Unit,
+    onOpenPayments: () -> Unit,
+    onOpenSupport: () -> Unit
+) {
+    val s = appStrings()
+    val activeBookings = bookings.filter { it.status !in setOf("COMPLETED", "CANCELLED", "REJECTED") }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Welcome Hero Card
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(modifier = Modifier.fillMaxWidth().height(176.dp)) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_hero_care),
+                        contentDescription = s.companyName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color(0xE6074545), Color(0xAA0D6E6E), Color(0x330D6E6E))
+                                )
+                            )
+                    )
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(18.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = s.t(
+                                    "Namaste, ${primaryPatient?.fullName ?: "Patient"}",
+                                    "नमस्ते, ${primaryPatient?.fullName ?: "मरीज"}"
+                                ),
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = Color.White
+                            )
+                            Text(
+                                text = s.tagline,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFFFDBD3)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${s.t("Profile Completion", "प्रोफ़ाइल पूर्णता")}: ${(profileCompletion * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                LinearProgressIndicator(
+                                    progress = { profileCompletion },
+                                    color = Color(0xFFFFDBD3),
+                                    trackColor = Color.White.copy(alpha = 0.25f),
+                                    modifier = Modifier.fillMaxWidth(0.75f).height(6.dp).clip(RoundedCornerShape(50))
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = { onBookService(HealthcareCatalog.services.first().nameEn) },
+                                modifier = Modifier.testTag("home_quick_book_button")
+                            ) {
+                                Text(s.navBook)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quick Actions Strip
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                QuickStatCard(
+                    label = s.t("Active Bookings", "सक्रिय बुकिंग्स"),
+                    value = activeBookings.size.toString(),
+                    onClick = onOpenBookings,
+                    modifier = Modifier.weight(1f)
+                )
+                QuickStatCard(
+                    label = s.t("Total Bookings", "कुल बुकिंग्स"),
+                    value = maxOf(bookings.size, cachedBookingsCount).toString(),
+                    onClick = onOpenBookings,
+                    modifier = Modifier.weight(1f)
+                )
+                QuickStatCard(
+                    label = s.t("Payments & Rx", "भुगतान/दवा"),
+                    value = s.t("Open", "खोलें"),
+                    onClick = onOpenPayments,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Healthcare Services Catalogue (All 8 Services)
+        item {
+            SectionHeader(
+                icon = Icons.Default.LocalHospital,
+                title = s.t("Home Healthcare Services", "होम हेल्थकेयर सेवाएँ"),
+                subtitle = s.t("Tap any service to request verified care at home", "घर पर सत्यापित सेवा बुक करने के लिए चुनें")
+            )
+        }
+
+        items(HealthcareCatalog.services, key = { it.id }) { svc ->
+            Card(
+                onClick = { onBookService(svc.nameEn) },
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().testTag("service_card_${svc.id}")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (s.isHi) svc.nameHi else svc.nameEn,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = if (s.isHi) svc.badgeHi else svc.badgeEn,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (s.isHi) svc.descHi else svc.descEn,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "₹${svc.dailyRateInr}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = s.t("/day", "/दिन"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Support & Ranchi HQ Card
+        item {
+            CompanyContactCard(settings = companySettings)
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onOpenSupport,
+                modifier = Modifier.fillMaxWidth().testTag("raise_support_ticket_button")
+            ) {
+                Icon(Icons.Default.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(s.t("Submit Support / Complaint Ticket", "सहायता या शिकायत टिकट दर्ज करें"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickStatCard(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(value, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun PatientBookServiceTab(
+    modifier: Modifier,
+    patients: List<PatientProfile>,
+    initialService: String,
+    isBusy: Boolean,
+    onAddFamilyPatient: () -> Unit,
+    onMessage: (String) -> Unit,
+    onCreateBooking: (
+        patient: PatientProfile,
+        serviceName: String,
+        serviceAddress: String,
+        mapsLink: String,
+        startDate: String,
+        preferredShift: String,
+        durationDays: Int,
+        medicalRequirements: String,
+        additionalInstructions: String,
+        paymentMethod: String,
+        estimatedServiceAmount: Int
+    ) -> Unit
+) {
+    val s = appStrings()
+    val defaultDate = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+    var selectedPatientIndex by rememberSaveable { mutableIntStateOf(0) }
+    val activePatient = patients.getOrNull(selectedPatientIndex) ?: patients.firstOrNull()
+
+    var serviceName by rememberSaveable(initialService) { mutableStateOf(initialService) }
+    var serviceAddress by rememberSaveable(activePatient?.id) {
+        mutableStateOf(
+            activePatient?.let { "${it.completeAddress}, ${it.city}, ${it.district} - ${it.pinCode}" } ?: ""
+        )
+    }
+    var mapsLink by rememberSaveable(activePatient?.id) { mutableStateOf(activePatient?.mapsLink ?: "") }
+    var startDate by rememberSaveable { mutableStateOf(defaultDate) }
+    var shift by rememberSaveable { mutableStateOf(HealthcareCatalog.shiftOptions.first()) }
+    var durationText by rememberSaveable { mutableStateOf("7") }
+    var medReq by rememberSaveable { mutableStateOf(activePatient?.medicalCondition ?: "") }
+    var instructions by rememberSaveable { mutableStateOf(activePatient?.additionalInstructions ?: "") }
+    var paymentMethod by rememberSaveable { mutableStateOf("UPI") }
+
+    val durationDays = (durationText.toIntOrNull() ?: 1).coerceIn(1, 365)
+    val dailyRate = HealthcareCatalog.rateForService(serviceName)
+    val estimatedTotal = dailyRate * durationDays
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = s.bookingPendingBanner,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
+        if (activePatient == null) {
+            item {
+                Button(onClick = onAddFamilyPatient, modifier = Modifier.fillMaxWidth()) {
+                    Text(s.t("Complete Patient Profile First", "पहले मरीज प्रोफ़ाइल पूरा करें"))
+                }
+            }
+            return@LazyColumn
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(s.t("Select Patient Profile", "मरीज प्रोफ़ाइल चुनें"), style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = onAddFamilyPatient) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(s.t("Add Family Member", "परिवार सदस्य जोड़ें"))
+                }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(patients.size) { idx ->
+                    val p = patients[idx]
+                    FilterChip(
+                        selected = idx == selectedPatientIndex,
+                        onClick = {
+                            selectedPatientIndex = idx
+                            serviceAddress = "${p.completeAddress}, ${p.city}, ${p.district} - ${p.pinCode}"
+                            mapsLink = p.mapsLink
+                        },
+                        label = { Text("${p.fullName} (${p.patientCode})") }
+                    )
+                }
+            }
+        }
+
+        item {
+            DropdownField(
+                label = s.serviceRequiredLabel,
+                selected = serviceName,
+                options = HealthcareCatalog.services.map { it.nameEn },
+                onSelect = { serviceName = it },
+                testTag = "booking_service_dropdown"
+            )
+        }
+
+        item {
+            OutlinedTextField(
+                value = serviceAddress,
+                onValueChange = { serviceAddress = it },
+                label = { Text(s.completeAddressLabel) },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth().testTag("booking_address_input")
+            )
+        }
+
+        item {
+            LocationCaptureField(
+                mapsLink = mapsLink,
+                onMapsLinkChange = { mapsLink = it },
+                onMessage = onMessage
+            )
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = startDate,
+                    onValueChange = { startDate = it },
+                    label = { Text(s.startDateLabel) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = durationText,
+                    onValueChange = { durationText = it.filter(Char::isDigit).take(3) },
+                    label = { Text(s.durationDaysLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("booking_duration_input")
+                )
+            }
+        }
+
+        item {
+            DropdownField(
+                label = s.shiftLabel,
+                selected = shift,
+                options = HealthcareCatalog.shiftOptions,
+                onSelect = { shift = it }
+            )
+        }
+
+        item {
+            OutlinedTextField(
+                value = medReq,
+                onValueChange = { medReq = it },
+                label = { Text(s.medicalConditionLabel) },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        item {
+            OutlinedTextField(
+                value = instructions,
+                onValueChange = { instructions = it },
+                label = { Text(s.instructionsLabel) },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        item {
+            Text(s.t("Preferred Payment Mode (Phase 1)", "पसंदीदा भुगतान माध्यम (फेज़ 1)"), style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = paymentMethod == "UPI", onClick = { paymentMethod = "UPI" }, label = { Text("UPI (Admin Verified)") })
+                FilterChip(selected = paymentMethod == "CASH", onClick = { paymentMethod = "CASH" }, label = { Text(s.t("Cash", "नकद (Cash)")) })
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(s.t("Estimated Service Fee", "अनुमानित सेवा शुल्क"), style = MaterialTheme.typography.labelMedium)
+                        Text("₹$dailyRate × $durationDays ${s.t("days", "दिन")}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(
+                        text = "₹$estimatedTotal",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        item {
+            Button(
+                onClick = {
+                    if (serviceAddress.trim().length < 4) {
+                        onMessage(s.t("Enter complete service address.", "कृपया पूरा सेवा पता दर्ज करें।"))
+                    } else {
+                        onCreateBooking(
+                            activePatient, serviceName, serviceAddress, mapsLink,
+                            startDate, shift, durationDays, medReq, instructions,
+                            paymentMethod, estimatedTotal
+                        )
+                    }
+                },
+                enabled = !isBusy,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .testTag("submit_booking_button")
+            ) {
+                if (isBusy) {
+                    CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(s.t("Request Service Booking (Pending Approval)", "सेवा बुकिंग अनुरोध भेजें"), style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PatientBookingsTab(
+    modifier: Modifier,
+    bookings: List<ServiceBooking>,
+    onCancelBooking: (String) -> Unit,
+    onPayBooking: (ServiceBooking) -> Unit,
+    onReviewBooking: (ServiceBooking) -> Unit
+) {
+    val s = appStrings()
+    var filter by rememberSaveable { mutableStateOf("ALL") }
+    val filtered = remember(bookings, filter) {
+        when (filter) {
+            "ACTIVE" -> bookings.filter { it.status !in setOf("COMPLETED", "CANCELLED", "REJECTED") }
+            "PAST" -> bookings.filter { it.status in setOf("COMPLETED", "CANCELLED", "REJECTED") }
+            else -> bookings
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = filter == "ALL", onClick = { filter = "ALL" }, label = { Text("${s.all} (${bookings.size})") })
+                FilterChip(selected = filter == "ACTIVE", onClick = { filter = "ACTIVE" }, label = { Text(s.t("Active", "सक्रिय")) })
+                FilterChip(selected = filter == "PAST", onClick = { filter = "PAST" }, label = { Text(s.t("History", "इतिहास")) })
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = s.t("No service bookings found yet. Tap Book Care to schedule a nurse.", "अभी कोई बुकिंग नहीं मिली। नर्स बुक करने के लिए 'बुक करें' चुनें।"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
+            }
+        }
+
+        items(filtered, key = { it.id }) { bk ->
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(bk.serviceName, style = MaterialTheme.typography.titleMedium)
+                            Text("${bk.bookingCode} • ${bk.patientName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        StatusBadge(status = bk.status)
+                    }
+
+                    BookingWorkflowStepper(currentStatus = bk.status)
+
+                    Text(
+                        text = "${s.t("Start", "आरंभ")}: ${bk.startDate} • ${bk.preferredShift} (${bk.durationDays} ${s.t("days", "दिन")})",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "${s.t("Address", "पता")}: ${bk.serviceAddress}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (bk.assignedNurseName.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "${s.t("Assigned Caregiver", "नियुक्त नर्स")}: ${bk.assignedNurseName} (${bk.assignedNurseCode})",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    if (bk.adminNotes.isNotBlank()) {
+                        Text(
+                            text = "${s.t("Admin Note", "एडमिन टिप्पणी")}: ${bk.adminNotes}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("₹${bk.finalAmount} (${bk.paymentMethod})", style = MaterialTheme.typography.titleSmall)
+                        StatusBadge(status = bk.paymentStatus)
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (bk.status !in setOf("CANCELLED", "REJECTED") && bk.paymentStatus in setOf("UNPAID", "PARTIALLY_PAID")) {
+                            FilledTonalButton(onClick = { onPayBooking(bk) }, modifier = Modifier.weight(1f)) {
+                                Text(s.t("Pay / Submit UTR", "भुगतान / UTR जमा करें"))
+                            }
+                        }
+                        if (bk.status !in setOf("COMPLETED", "CANCELLED", "REJECTED")) {
+                            OutlinedButton(onClick = { onCancelBooking(bk.id) }, modifier = Modifier.weight(1f)) {
+                                Text(s.cancel)
+                            }
+                        }
+                        if (bk.status == "COMPLETED" && bk.rating == 0L) {
+                            Button(onClick = { onReviewBooking(bk) }, modifier = Modifier.weight(1f)) {
+                                Text(s.t("Leave Review", "समीक्षा दें"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PatientPaymentsAndMedicineTab(
+    modifier: Modifier,
+    bookings: List<ServiceBooking>,
+    medicineOrders: List<com.example.data.model.MedicineOrder>,
+    companySettings: com.example.data.model.CompanySettings,
+    primaryPatient: PatientProfile?,
+    isBusy: Boolean,
+    onCopyUpi: (String) -> Unit,
+    onSubmitBookingPayment: (ServiceBooking) -> Unit,
+    onPlaceMedicineOrder: (
+        patientName: String,
+        deliveryAddress: String,
+        medicineList: String,
+        rxDraft: PendingDocumentDraft?,
+        notes: String,
+        paymentMethod: String,
+        onDone: () -> Unit
+    ) -> Unit,
+    onMessage: (String) -> Unit
+) {
+    val s = appStrings()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var medList by rememberSaveable { mutableStateOf("") }
+    var medNotes by rememberSaveable { mutableStateOf("") }
+    var medPayMethod by rememberSaveable { mutableStateOf("CASH") }
+    var rxDraft by remember { mutableStateOf<PendingDocumentDraft?>(null) }
+
+    val rxPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val res = DeviceMediaHelper.extractDocumentDraft(context, uri, "DOCTOR_PRESCRIPTION")
+                res.onSuccess { rxDraft = it }
+                    .onFailure { onMessage(it.localizedMessage ?: "Failed to attach prescription") }
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Phase 1 UPI Details Card
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(s.t("Official Company UPI & Cash Payments", "आधिकारिक कंपनी UPI एवं नकद भुगतान"), style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(companySettings.upiPayeeName, style = MaterialTheme.typography.labelLarge)
+                            Text(companySettings.upiId, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        }
+                        FilledTonalButton(onClick = { onCopyUpi(companySettings.upiId) }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy UPI", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(s.t("Copy", "कॉपी"))
+                        }
+                    }
+                    Text(s.upiPendingBanner, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        // Booking Payment Receipts & History
+        item {
+            SectionHeader(Icons.Default.ReceiptLong, s.t("Payment Receipts & History", "भुगतान रसीदें एवं इतिहास"))
+        }
+
+        if (bookings.isEmpty()) {
+            item {
+                Text(s.t("No payment records yet.", "अभी कोई भुगतान रिकॉर्ड नहीं है।"), style = MaterialTheme.typography.bodySmall)
+            }
+        } else {
+            items(bookings, key = { "pay_${it.id}" }) { bk ->
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${bk.bookingCode} • ${bk.serviceName}", style = MaterialTheme.typography.titleSmall)
+                            StatusBadge(bk.paymentStatus)
+                        }
+                        Text(
+                            text = "Service ₹${bk.serviceAmount} + Extra ₹${bk.additionalCharges} - Disc ₹${bk.discount} = Final ₹${bk.finalAmount}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (bk.upiReference.isNotBlank()) {
+                            Text("UTR/Ref: ${bk.upiReference}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        if (bk.paymentStatus in setOf("UNPAID", "PARTIALLY_PAID") && bk.status !in setOf("CANCELLED", "REJECTED")) {
+                            FilledTonalButton(onClick = { onSubmitBookingPayment(bk) }) {
+                                Text(s.t("Submit UPI Reference / Cash Notice", "UPI रेफरेंस / नकद सूचना भेजें"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Medicine Order Form
+        item {
+            SectionHeader(
+                Icons.Default.Medication,
+                s.t("Order Medicines at Home", "घर पर दवा मँगवाएँ"),
+                s.t("Attach prescription & list medicines for Ranchi home delivery", "राँची में होम डिलीवरी के लिए पर्चा व दवाइयों की सूची दें")
+            )
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = medList,
+                        onValueChange = { medList = it },
+                        label = { Text(s.t("Medicines & Dosage *", "दवाइयों के नाम व मात्रा *")) },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth().testTag("medicine_list_input")
+                    )
+                    OutlinedTextField(
+                        value = medNotes,
+                        onValueChange = { medNotes = it },
+                        label = { Text(s.instructionsLabel) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = { rxPicker.launch(arrayOf("application/pdf", "image/*")) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(rxDraft?.fileName ?: s.t("Attach Doctor Prescription (PDF/Image)", "डॉक्टर का पर्चा संलग्न करें"))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = medPayMethod == "CASH", onClick = { medPayMethod = "CASH" }, label = { Text("Cash on Delivery") })
+                        FilterChip(selected = medPayMethod == "UPI", onClick = { medPayMethod = "UPI" }, label = { Text("UPI") })
+                    }
+                    Button(
+                        onClick = {
+                            val addr = primaryPatient?.let { "${it.completeAddress}, ${it.city} - ${it.pinCode}" } ?: "Ranchi, Jharkhand"
+                            if (medList.trim().length < 2) {
+                                onMessage(s.t("Enter medicine details.", "कृपया दवाइयों का विवरण लिखें।"))
+                            } else {
+                                onPlaceMedicineOrder(
+                                    primaryPatient?.fullName ?: "Patient",
+                                    addr, medList, rxDraft, medNotes, medPayMethod
+                                ) {
+                                    medList = ""
+                                    medNotes = ""
+                                    rxDraft = null
+                                }
+                            }
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth().testTag("submit_medicine_order_button")
+                    ) {
+                        Text(s.t("Place Medicine Order", "दवा ऑर्डर भेजें"))
+                    }
+                }
+            }
+        }
+
+        items(medicineOrders, key = { it.id }) { order ->
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${order.orderCode} • ${order.patientName}", style = MaterialTheme.typography.titleSmall)
+                        StatusBadge(order.status)
+                    }
+                    Text(order.medicineList, style = MaterialTheme.typography.bodySmall)
+                    if (order.estimatedAmount > 0L) {
+                        Text("₹${order.estimatedAmount} • ${order.paymentStatus}", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PatientProfileTab(
+    modifier: Modifier,
+    patients: List<PatientProfile>,
+    documents: List<com.example.data.model.UserDocument>,
+    complaints: List<com.example.data.model.SupportComplaint>,
+    companySettings: com.example.data.model.CompanySettings,
+    onAddFamilyPatient: () -> Unit,
+    onEditPatient: (PatientProfile) -> Unit,
+    onUploadDoc: (PendingDocumentDraft) -> Unit,
+    onDeleteDoc: (String) -> Unit,
+    onOpenSupport: () -> Unit,
+    onMessage: (String) -> Unit,
+    onSignOut: () -> Unit
+) {
+    val s = appStrings()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val extraDocPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val res = DeviceMediaHelper.extractDocumentDraft(context, uri, "MEDICAL_REPORT")
+                res.onSuccess { onUploadDoc(it) }
+                    .onFailure { onMessage(it.localizedMessage ?: "Upload failed") }
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(s.t("Family Patient Profiles (${patients.size})", "परिवार मरीज प्रोफ़ाइल (${patients.size})"), style = MaterialTheme.typography.titleMedium)
+                FilledTonalButton(onClick = onAddFamilyPatient) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(s.t("Add", "जोड़ें"))
+                }
+            }
+        }
+
+        items(patients, key = { it.id }) { p ->
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text(p.fullName, style = MaterialTheme.typography.titleMedium)
+                            Text("${p.patientCode} • ${p.age} yrs • ${p.gender}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        StatusBadge(p.registrationStatus)
+                    }
+                    Text("${s.t("Mobile", "मोबाइल")}: ${p.mobile}", style = MaterialTheme.typography.bodySmall)
+                    Text("${p.completeAddress}, ${p.city}, ${p.district}, ${p.state} - ${p.pinCode}", style = MaterialTheme.typography.bodySmall)
+                    Text("${p.govIdType}: ${p.govIdMasked}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = { onEditPatient(p) }) { Text(s.edit) }
+                }
+            }
+        }
+
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(s.t("My Uploaded Documents (${documents.size})", "मेरे दस्तावेज़ (${documents.size})"), style = MaterialTheme.typography.titleMedium)
+                OutlinedButton(onClick = { extraDocPicker.launch(arrayOf("application/pdf", "image/*")) }) {
+                    Text(s.t("Upload", "अपलोड"))
+                }
+            }
+        }
+
+        items(documents, key = { it.id }) { doc ->
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(doc.category.replace('_', ' '), style = MaterialTheme.typography.labelLarge)
+                        Text(doc.fileName, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (doc.rejectionRemarks.isNotBlank()) {
+                            Text(doc.rejectionRemarks, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    StatusBadge(doc.verificationStatus)
+                    if (doc.verificationStatus in setOf("PENDING", "REJECTED")) {
+                        TextButton(onClick = { onDeleteDoc(doc.id) }) { Text(s.delete) }
+                    }
+                }
+            }
+        }
+
+        if (complaints.isNotEmpty()) {
+            item {
+                Text(s.t("Support Tickets", "सहायता टिकट"), style = MaterialTheme.typography.titleMedium)
+            }
+            items(complaints, key = { it.id }) { c ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(c.subject, style = MaterialTheme.typography.titleSmall)
+                            StatusBadge(c.status)
+                        }
+                        Text(c.description, style = MaterialTheme.typography.bodySmall)
+                        if (c.adminResolution.isNotBlank()) {
+                            Text("Resolution: ${c.adminResolution}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            CompanyContactCard(settings = companySettings)
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onOpenSupport,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.SupportAgent, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(s.t("Need Help? Raise Ticket", "मदद चाहिए? टिकट दर्ज करें"))
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onSignOut,
+                modifier = Modifier.fillMaxWidth().testTag("sign_out_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(s.signOut)
+            }
+        }
+    }
+}
