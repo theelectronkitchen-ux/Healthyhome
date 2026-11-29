@@ -32,6 +32,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.auth.authStateFlow
 import com.example.data.auth.isBootstrappedAdmin
+import com.example.data.auth.isFirebaseInitialized
 import com.example.data.auth.signOutUser
 import com.example.data.local.LanguagePreferences
 import com.example.data.local.LocalCacheDatabase
@@ -51,6 +52,7 @@ import com.example.ui.viewmodel.HealthyHomeViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -68,11 +70,17 @@ fun HealthyHomeAppRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { LanguagePreferences(context.applicationContext) }
+    val firebaseReady = remember(context) { isFirebaseInitialized(context) }
 
     val language by prefs.languageFlow.collectAsStateWithLifecycle(initialValue = AppLanguage.EN)
     val selectedRoleIntent by prefs.pendingRoleFlow.collectAsStateWithLifecycle(initialValue = "PATIENT")
-    val currentUser by Firebase.auth.authStateFlow()
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    val authFlow = remember(firebaseReady) {
+        if (firebaseReady) Firebase.auth.authStateFlow() else flowOf(null)
+    }
+    val initialUser = remember(firebaseReady) {
+        if (firebaseReady) Firebase.auth.currentUser else null
+    }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = initialUser)
 
     val toggleLanguage: () -> Unit = {
         val next = if (language == AppLanguage.EN) AppLanguage.HI else AppLanguage.EN
