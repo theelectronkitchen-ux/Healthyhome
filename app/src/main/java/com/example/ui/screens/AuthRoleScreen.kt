@@ -253,8 +253,11 @@ fun AuthRoleScreen(
                                 errorMessage = msg
                             },
                             scope = scope,
-                            onAuthCancelled = {
+                            onAuthCancelled = { detail ->
                                 isSigningIn = false
+                                if (!detail.isNullOrBlank()) {
+                                    errorMessage = detail
+                                }
                             }
                         )
                     },

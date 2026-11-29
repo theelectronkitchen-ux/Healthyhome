@@ -2,12 +2,16 @@ package com.example.data.auth
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.data.model.CompanyDefaults
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -27,6 +31,31 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun getAppSigningSha1(context: Context): String? {
+    return try {
+        val pm = context.packageManager
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            info.signingInfo?.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
+        }
+        val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return null
+        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    } catch (_: Exception) {
+        null
+    }
+}
 
 fun isFirebaseInitialized(context: Context): Boolean {
     return try {
@@ -111,7 +140,7 @@ fun onGoogleSignInClicked(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: (String?) -> Unit = {}
 ) {
     if (!isFirebaseInitialized(context)) {
         onAuthError("Firebase config missing in this APK build. Add app/google-services.json in your GitHub repo (app/ folder) and rebuild.")
@@ -122,7 +151,7 @@ fun onGoogleSignInClicked(
         onAuthError("Google Sign-In configuration missing: add app/google-services.json before building.")
         return
     }
-    val activity = context as? Activity
+    val activity = context.findActivity()
     if (activity == null) {
         onAuthError("Unable to start sign-in from non-activity context")
         return
@@ -144,10 +173,27 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val sha1 = getAppSigningSha1(context)
+            val detail = buildString {
+                append("Google Sign-In dismissed or blocked by Play Services.")
+                if (!e.message.isNullOrBlank()) append(" (${e.message})")
+                if (!sha1.isNullOrBlank()) append("\nAPK SHA-1: $sha1")
+            }
+            onAuthCancelled(detail)
+        } catch (e: NoCredentialException) {
+            Log.w("Auth", "No Google credentials found: ${e.message}", e)
+            val sha1 = getAppSigningSha1(context)
+            onAuthError(
+                "No Google account available or SHA-1 mismatch (${e.message ?: "NoCredential"})." +
+                    if (!sha1.isNullOrBlank()) "\nAPK SHA-1: $sha1" else ""
+            )
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
+            val sha1 = getAppSigningSha1(context)
+            onAuthError(
+                (e.localizedMessage ?: "Sign in failed") +
+                    if (!sha1.isNullOrBlank()) "\nAPK SHA-1: $sha1" else ""
+            )
         }
     }
 }
