@@ -52,6 +52,7 @@ import com.example.data.model.PendingDocumentDraft
 import com.example.data.model.ValidationUtils
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
+import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.DateOfBirthDropdownSection
 import com.example.ui.components.DatePickerDropdownField
 import com.example.ui.components.DocumentUploadSection
@@ -102,6 +103,8 @@ fun PatientRegistrationScreen(
     val s = appStrings()
     if (onBack != null) {
         BackHandler { onBack() }
+    } else {
+        ConfirmExitBackHandler()
     }
 
     val defaultDate = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }

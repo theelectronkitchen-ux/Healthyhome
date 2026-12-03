@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -41,6 +42,8 @@ import com.example.data.repository.HealthcareRepository
 import com.example.i18n.AppLanguage
 import com.example.i18n.BilingualStrings
 import com.example.i18n.LocalAppStrings
+import com.example.ui.components.ConfirmExitBackHandler
+import com.example.ui.components.screenTransitionSpec
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthRoleScreen
 import com.example.ui.screens.NurseDashboardScreen
@@ -63,6 +66,17 @@ class MainActivity : ComponentActivity() {
             HealthyHomeAppRoot()
         }
     }
+}
+
+private enum class AppWorkspaceRoute {
+    ADMIN_DASHBOARD,
+    LOADING,
+    ERROR_PATIENT_REG,
+    ADD_FAMILY_PATIENT,
+    NURSE_REGISTRATION,
+    NURSE_DASHBOARD,
+    PATIENT_REGISTRATION,
+    PATIENT_DASHBOARD
 }
 
 @Composable
@@ -89,26 +103,32 @@ fun HealthyHomeAppRoot() {
 
     CompositionLocalProvider(LocalAppStrings provides BilingualStrings(language)) {
         HealthyHomeTheme {
-            val user = currentUser
-            if (user == null) {
-                AuthRoleScreen(
-                    currentLanguage = language,
-                    selectedRole = selectedRoleIntent,
-                    onSelectRole = { role -> scope.launch { prefs.setPendingRole(role) } },
-                    onToggleLanguage = toggleLanguage,
-                    onAuthSuccess = {}
-                )
-            } else {
-                // Strictly keyed by UID so account switches tear down listeners cleanly
-                key(user.uid) {
-                    AuthenticatedSessionHost(
-                        uid = user.uid,
-                        isAdminUser = user.isBootstrappedAdmin(),
-                        initialRoleIntent = selectedRoleIntent,
+            AnimatedContent(
+                targetState = currentUser?.uid,
+                transitionSpec = { screenTransitionSpec() },
+                label = "root_auth_transition"
+            ) { activeUid ->
+                val user = currentUser
+                if (activeUid == null || user == null) {
+                    AuthRoleScreen(
                         currentLanguage = language,
+                        selectedRole = selectedRoleIntent,
+                        onSelectRole = { role -> scope.launch { prefs.setPendingRole(role) } },
                         onToggleLanguage = toggleLanguage,
-                        onUpdateRoleIntent = { role -> scope.launch { prefs.setPendingRole(role) } }
+                        onAuthSuccess = {}
                     )
+                } else {
+                    // Strictly keyed by UID so account switches tear down listeners cleanly
+                    key(activeUid) {
+                        AuthenticatedSessionHost(
+                            uid = activeUid,
+                            isAdminUser = user.isBootstrappedAdmin(),
+                            initialRoleIntent = selectedRoleIntent,
+                            currentLanguage = language,
+                            onToggleLanguage = toggleLanguage,
+                            onUpdateRoleIntent = { role -> scope.launch { prefs.setPendingRole(role) } }
+                        )
+                    }
                 }
             }
         }
@@ -174,29 +194,64 @@ private fun AuthenticatedSessionHost(
         signOutUser(credentialManager, scope)
     }
 
+    val route = remember(isAdminUser, adminWorkspaceOverride, profileState, addingFamilyPatient, caregiverProfile, patientProfiles, initialRoleIntent) {
+        if (isAdminUser && adminWorkspaceOverride == "ADMIN") {
+            AppWorkspaceRoute.ADMIN_DASHBOARD
+        } else {
+            when (val state = profileState) {
+                is UiState.Loading -> AppWorkspaceRoute.LOADING
+                is UiState.Error -> AppWorkspaceRoute.ERROR_PATIENT_REG
+                is UiState.Success -> {
+                    val profile = state.data
+                    val effectiveRole = when {
+                        isAdminUser && adminWorkspaceOverride == "PATIENT" -> "PATIENT"
+                        isAdminUser && adminWorkspaceOverride == "NURSE" -> "NURSE"
+                        profile != null && profile.registrationComplete -> profile.role
+                        else -> initialRoleIntent
+                    }
+                    when {
+                        addingFamilyPatient -> AppWorkspaceRoute.ADD_FAMILY_PATIENT
+                        effectiveRole == "NURSE" && caregiverProfile == null -> AppWorkspaceRoute.NURSE_REGISTRATION
+                        effectiveRole == "NURSE" -> AppWorkspaceRoute.NURSE_DASHBOARD
+                        patientProfiles.isEmpty() && (profile == null || !profile.registrationComplete) -> AppWorkspaceRoute.PATIENT_REGISTRATION
+                        else -> AppWorkspaceRoute.PATIENT_DASHBOARD
+                    }
+                }
+            }
+        }
+    }
+
+    val currentProfile = (profileState as? UiState.Success)?.data
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { outerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(bottom = outerPadding.calculateBottomPadding())) {
-            if (isAdminUser && adminWorkspaceOverride == "ADMIN") {
-                AdminDashboardScreen(
-                    viewModel = viewModel,
-                    currentLanguage = currentLanguage,
-                    onToggleLanguage = onToggleLanguage,
-                    onOpenPatientWorkspace = { adminWorkspaceOverride = "PATIENT" },
-                    onOpenNurseWorkspace = { adminWorkspaceOverride = "NURSE" },
-                    onSignOut = handleSignOut
-                )
-            } else {
-                when (val state = profileState) {
-                    is UiState.Loading -> {
+            AnimatedContent(
+                targetState = route,
+                transitionSpec = { screenTransitionSpec() },
+                label = "workspace_route_transition"
+            ) { currentRoute ->
+                when (currentRoute) {
+                    AppWorkspaceRoute.ADMIN_DASHBOARD -> {
+                        AdminDashboardScreen(
+                            viewModel = viewModel,
+                            currentLanguage = currentLanguage,
+                            onToggleLanguage = onToggleLanguage,
+                            onOpenPatientWorkspace = { adminWorkspaceOverride = "PATIENT" },
+                            onOpenNurseWorkspace = { adminWorkspaceOverride = "NURSE" },
+                            onSignOut = handleSignOut
+                        )
+                    }
+
+                    AppWorkspaceRoute.LOADING -> {
+                        ConfirmExitBackHandler()
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
                     }
 
-                    is UiState.Error -> {
-                        // Fall back cleanly to role registration screen if first-time profile read fails
+                    AppWorkspaceRoute.ERROR_PATIENT_REG -> {
                         PatientRegistrationScreen(
                             currentLanguage = currentLanguage,
                             onToggleLanguage = onToggleLanguage,
@@ -215,98 +270,91 @@ private fun AuthenticatedSessionHost(
                         )
                     }
 
-                    is UiState.Success -> {
-                        val profile = state.data
-                        val effectiveRole = when {
-                            isAdminUser && adminWorkspaceOverride == "PATIENT" -> "PATIENT"
-                            isAdminUser && adminWorkspaceOverride == "NURSE" -> "NURSE"
-                            profile != null && profile.registrationComplete -> profile.role
-                            else -> initialRoleIntent
-                        }
+                    AppWorkspaceRoute.ADD_FAMILY_PATIENT -> {
+                        PatientRegistrationScreen(
+                            currentLanguage = currentLanguage,
+                            onToggleLanguage = onToggleLanguage,
+                            isBusy = isBusy,
+                            isAddingFamilyMember = true,
+                            onBack = { addingFamilyPatient = false },
+                            onSwitchToNurse = null,
+                            onMessage = viewModel::showToast,
+                            onSubmit = { fullName, age, gender, mobile, alt, addr, country, st, dist, city, pin, maps, svc, cond, dt, shift, lang, instr, idType, idNum, docs ->
+                                viewModel.registerPatient(
+                                    fullName, age, gender, mobile, alt, addr, country, st, dist,
+                                    city, pin, maps, svc, cond, dt, shift, lang, instr, idType,
+                                    idNum, docs, currentLanguage.code
+                                ) { addingFamilyPatient = false }
+                            }
+                        )
+                    }
 
-                        if (addingFamilyPatient) {
-                            PatientRegistrationScreen(
-                                currentLanguage = currentLanguage,
-                                onToggleLanguage = onToggleLanguage,
-                                isBusy = isBusy,
-                                isAddingFamilyMember = true,
-                                onBack = { addingFamilyPatient = false },
-                                onSwitchToNurse = null,
-                                onMessage = viewModel::showToast,
-                                onSubmit = { fullName, age, gender, mobile, alt, addr, country, st, dist, city, pin, maps, svc, cond, dt, shift, lang, instr, idType, idNum, docs ->
-                                    viewModel.registerPatient(
-                                        fullName, age, gender, mobile, alt, addr, country, st, dist,
-                                        city, pin, maps, svc, cond, dt, shift, lang, instr, idType,
-                                        idNum, docs, currentLanguage.code
-                                    ) { addingFamilyPatient = false }
+                    AppWorkspaceRoute.NURSE_REGISTRATION -> {
+                        NurseRegistrationScreen(
+                            currentLanguage = currentLanguage,
+                            onToggleLanguage = onToggleLanguage,
+                            isBusy = isBusy,
+                            onBack = if (isAdminUser) ({ adminWorkspaceOverride = "ADMIN" }) else null,
+                            onSwitchToPatient = if (currentProfile == null || !currentProfile.registrationComplete) {
+                                {
+                                    onUpdateRoleIntent("PATIENT")
+                                    if (isAdminUser) adminWorkspaceOverride = "PATIENT"
                                 }
-                            )
-                        } else if (effectiveRole == "NURSE") {
-                            if (caregiverProfile == null) {
-                                NurseRegistrationScreen(
-                                    currentLanguage = currentLanguage,
-                                    onToggleLanguage = onToggleLanguage,
-                                    isBusy = isBusy,
-                                    onBack = if (isAdminUser) ({ adminWorkspaceOverride = "ADMIN" }) else null,
-                                    onSwitchToPatient = if (profile == null || !profile.registrationComplete) {
-                                        {
-                                            onUpdateRoleIntent("PATIENT")
-                                            if (isAdminUser) adminWorkspaceOverride = "PATIENT"
-                                        }
-                                    } else null,
-                                    onMessage = viewModel::showToast,
-                                    onSubmit = { fullName, father, dob, gender, mobile, alt, emerg, addr, prof, council, exp, langs, area, salary, shift, country, st, dist, city, pin, maps, idType, idNum, docs ->
-                                        viewModel.registerCaregiver(
-                                            fullName, father, dob, gender, mobile, alt, emerg, addr,
-                                            prof, council, exp, langs, area, salary, shift, country,
-                                            st, dist, city, pin, maps, idType, idNum, docs, currentLanguage.code
-                                        ) {}
-                                    }
-                                )
-                            } else {
-                                NurseDashboardScreen(
-                                    viewModel = viewModel,
-                                    currentLanguage = currentLanguage,
-                                    onToggleLanguage = onToggleLanguage,
-                                    onOpenAdminPortal = if (isAdminUser) ({ adminWorkspaceOverride = "ADMIN" }) else null,
-                                    onSignOut = handleSignOut
-                                )
+                            } else null,
+                            onMessage = viewModel::showToast,
+                            onSubmit = { fullName, father, dob, gender, mobile, alt, emerg, addr, prof, council, exp, langs, area, salary, shift, country, st, dist, city, pin, maps, idType, idNum, docs ->
+                                viewModel.registerCaregiver(
+                                    fullName, father, dob, gender, mobile, alt, emerg, addr,
+                                    prof, council, exp, langs, area, salary, shift, country,
+                                    st, dist, city, pin, maps, idType, idNum, docs, currentLanguage.code
+                                ) {}
                             }
-                        } else {
-                            // PATIENT flow (strictly separated from Nurse & Admin)
-                            if (patientProfiles.isEmpty() && (profile == null || !profile.registrationComplete)) {
-                                PatientRegistrationScreen(
-                                    currentLanguage = currentLanguage,
-                                    onToggleLanguage = onToggleLanguage,
-                                    isBusy = isBusy,
-                                    isAddingFamilyMember = false,
-                                    onBack = if (isAdminUser) ({ adminWorkspaceOverride = "ADMIN" }) else null,
-                                    onSwitchToNurse = if (profile == null || !profile.registrationComplete) {
-                                        {
-                                            onUpdateRoleIntent("NURSE")
-                                            if (isAdminUser) adminWorkspaceOverride = "NURSE"
-                                        }
-                                    } else null,
-                                    onMessage = viewModel::showToast,
-                                    onSubmit = { fullName, age, gender, mobile, alt, addr, country, st, dist, city, pin, maps, svc, cond, dt, shift, lang, instr, idType, idNum, docs ->
-                                        viewModel.registerPatient(
-                                            fullName, age, gender, mobile, alt, addr, country, st, dist,
-                                            city, pin, maps, svc, cond, dt, shift, lang, instr, idType,
-                                            idNum, docs, currentLanguage.code
-                                        ) {}
-                                    }
-                                )
-                            } else {
-                                PatientDashboardScreen(
-                                    viewModel = viewModel,
-                                    currentLanguage = currentLanguage,
-                                    onToggleLanguage = onToggleLanguage,
-                                    onAddFamilyPatient = { addingFamilyPatient = true },
-                                    onOpenAdminPortal = if (isAdminUser) ({ adminWorkspaceOverride = "ADMIN" }) else null,
-                                    onSignOut = handleSignOut
-                                )
+                        )
+                    }
+
+                    AppWorkspaceRoute.NURSE_DASHBOARD -> {
+                        NurseDashboardScreen(
+                            viewModel = viewModel,
+                            currentLanguage = currentLanguage,
+                            onToggleLanguage = onToggleLanguage,
+                            onOpenAdminPortal = if (isAdminUser) ({ adminWorkspaceOverride = "ADMIN" }) else null,
+                            onSignOut = handleSignOut
+                        )
+                    }
+
+                    AppWorkspaceRoute.PATIENT_REGISTRATION -> {
+                        PatientRegistrationScreen(
+                            currentLanguage = currentLanguage,
+                            onToggleLanguage = onToggleLanguage,
+                            isBusy = isBusy,
+                            isAddingFamilyMember = false,
+                            onBack = if (isAdminUser) ({ adminWorkspaceOverride = "ADMIN" }) else null,
+                            onSwitchToNurse = if (currentProfile == null || !currentProfile.registrationComplete) {
+                                {
+                                    onUpdateRoleIntent("NURSE")
+                                    if (isAdminUser) adminWorkspaceOverride = "NURSE"
+                                }
+                            } else null,
+                            onMessage = viewModel::showToast,
+                            onSubmit = { fullName, age, gender, mobile, alt, addr, country, st, dist, city, pin, maps, svc, cond, dt, shift, lang, instr, idType, idNum, docs ->
+                                viewModel.registerPatient(
+                                    fullName, age, gender, mobile, alt, addr, country, st, dist,
+                                    city, pin, maps, svc, cond, dt, shift, lang, instr, idType,
+                                    idNum, docs, currentLanguage.code
+                                ) {}
                             }
-                        }
+                        )
+                    }
+
+                    AppWorkspaceRoute.PATIENT_DASHBOARD -> {
+                        PatientDashboardScreen(
+                            viewModel = viewModel,
+                            currentLanguage = currentLanguage,
+                            onToggleLanguage = onToggleLanguage,
+                            onAddFamilyPatient = { addingFamilyPatient = true },
+                            onOpenAdminPortal = if (isAdminUser) ({ adminWorkspaceOverride = "ADMIN" }) else null,
+                            onSignOut = handleSignOut
+                        )
                     }
                 }
             }

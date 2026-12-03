@@ -21,7 +21,8 @@ object CompanyDefaults {
     const val BOOTSTRAPPED_ADMIN_EMAIL = "siddhubidh1@gmail.com"
     val BOOTSTRAPPED_ADMIN_EMAILS = setOf(
         "siddhubidh1@gmail.com",
-        "healthyhomehealthcare24@gmail.com"
+        "healthyhomehealthcare24@gmail.com",
+        "healthyhomehelathcare24@gmail.com"
     )
 }
 

@@ -416,3 +416,20 @@ test("Second admin email healthyhomehealthcare24@gmail.com has full verified adm
   await assertFails(spoofedSecondAdminDb.collection("audit_logs").get());
 });
 
+test("Third admin email healthyhomehelathcare24@gmail.com has full verified admin access", async () => {
+  const thirdAdminDb = testEnv.authenticatedContext("admin_company_07", {
+    email: "healthyhomehelathcare24@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const spoofedThirdAdminDb = testEnv.authenticatedContext("spoof_08", {
+    email: "healthyhomehelathcare24@gmail.com",
+    email_verified: false,
+  }).firestore();
+
+  await assertSucceeds(thirdAdminDb.collection("audit_logs").get());
+  await assertSucceeds(thirdAdminDb.collection("patient_profiles").get());
+  await assertSucceeds(thirdAdminDb.collection("caregiver_profiles").get());
+  await assertFails(spoofedThirdAdminDb.collection("audit_logs").get());
+});
+
+

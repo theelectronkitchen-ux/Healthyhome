@@ -62,6 +62,8 @@ import com.example.data.auth.onGoogleSignInClicked
 import com.example.data.model.CompanyDefaults
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
+import com.example.ui.components.AppLargeButtonShape
+import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.LanguageTogglePill
 
 @Composable
@@ -79,6 +81,9 @@ fun AuthRoleScreen(
 
     var isSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    // Never exit the app directly on Back press from the welcome screen
+    ConfirmExitBackHandler()
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -102,13 +107,13 @@ fun AuthRoleScreen(
                 .widthIn(max = 600.dp)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // Hero Editorial Header
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(270.dp)
+                    .height(250.dp)
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_hero_care),
@@ -168,19 +173,19 @@ fun AuthRoleScreen(
                             contentDescription = "Healthy Home Healthcare Logo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(64.dp)
+                                .size(62.dp)
                                 .clip(RoundedCornerShape(16.dp))
                         )
                         Column {
                             Text(
-                                text = s.companyName.uppercase(),
+                                text = s.companyName,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                             Text(
                                 text = s.tagline,
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = Color(0xFFFFDBD3),
                                 fontWeight = FontWeight.Medium
                             )
@@ -198,12 +203,13 @@ fun AuthRoleScreen(
             ) {
                 Text(
                     text = s.selectAccount,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
 
                 RoleSelectionCard(
-                    title = "${s.t("I am a Patient", "मैं मरीज हूँ")}  •  ${if (s.isHi) "Patient" else "मैं मरीज हूँ"}",
+                    title = s.t("Patient & Family", "मरीज एवं परिवार"),
                     subtitle = s.patientSubtitle,
                     icon = Icons.Default.Favorite,
                     selected = selectedRole == "PATIENT",
@@ -212,7 +218,7 @@ fun AuthRoleScreen(
                 )
 
                 RoleSelectionCard(
-                    title = "${s.t("I am a Nurse", "मैं नर्स हूँ")}  •  ${if (s.isHi) "Nurse / Staff" else "मैं नर्स हूँ"}",
+                    title = s.t("Nurse / Caregiver", "नर्स / केयरगिवर"),
                     subtitle = s.nurseSubtitle,
                     icon = Icons.Default.MedicalServices,
                     selected = selectedRole == "NURSE",
@@ -262,7 +268,7 @@ fun AuthRoleScreen(
                         )
                     },
                     enabled = !isSigningIn,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = AppLargeButtonShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary
                     ),

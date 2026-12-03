@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -72,11 +74,14 @@ import com.example.data.model.UserDocument
 import com.example.data.util.DeviceMediaHelper
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
+import com.example.ui.components.AppButtonShape
 import com.example.ui.components.Base64ImagePreviewDialog
 import com.example.ui.components.CompanyContactCard
+import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.LanguageTogglePill
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.tabTransitionSpec
 import com.example.ui.viewmodel.HealthyHomeViewModel
 import kotlinx.coroutines.launch
 
@@ -104,6 +109,15 @@ fun NurseDashboardScreen(
     var showNotifs by remember { mutableStateOf(false) }
     var previewDoc by remember { mutableStateOf<UserDocument?>(null) }
     var reuploadTargetDocId by remember { mutableStateOf<String?>(null) }
+
+    // Never exit directly on Back press: return to Overview -> Admin Portal (if inspecting) -> Exit confirmation dialog
+    BackHandler(enabled = selectedTab != 0) {
+        selectedTab = 0
+    }
+    BackHandler(enabled = selectedTab == 0 && onOpenAdminPortal != null) {
+        onOpenAdminPortal?.invoke()
+    }
+    ConfirmExitBackHandler(enabled = selectedTab == 0 && onOpenAdminPortal == null)
 
     val reuploadPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -193,8 +207,13 @@ fun NurseDashboardScreen(
         }
     ) { padding ->
         val profile = caregiver
-        when (selectedTab) {
-            0 -> LazyColumn(
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = { tabTransitionSpec(initialState, targetState) },
+            label = "nurse_tab_transition"
+        ) { tab ->
+            when (tab) {
+                0 -> LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -262,10 +281,12 @@ fun NurseDashboardScreen(
                     }
                 }
 
-                // KPIs
+                // Clickable KPIs
                 item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Card(
+                            onClick = { selectedTab = 1 },
+                            shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -275,6 +296,8 @@ fun NurseDashboardScreen(
                             }
                         }
                         Card(
+                            onClick = { selectedTab = 2 },
+                            shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -284,6 +307,8 @@ fun NurseDashboardScreen(
                             }
                         }
                         Card(
+                            onClick = { selectedTab = 1 },
+                            shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -352,7 +377,7 @@ fun NurseDashboardScreen(
 
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (bk.status == "CONFIRMED") {
-                                    Button(onClick = { viewModel.startDuty(bk) }, modifier = Modifier.weight(1f)) {
+                                    Button(onClick = { viewModel.startDuty(bk) }, shape = AppButtonShape, modifier = Modifier.weight(1f).height(46.dp)) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text(s.t("Start Duty", "ड्यूटी शुरू करें"))
@@ -362,7 +387,8 @@ fun NurseDashboardScreen(
                                     if (activeShift == null) {
                                         FilledTonalButton(
                                             onClick = { viewModel.checkIn(bk, "Shift started on time") },
-                                            modifier = Modifier.weight(1f)
+                                            shape = AppButtonShape,
+                                            modifier = Modifier.weight(1f).height(46.dp)
                                         ) {
                                             Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
@@ -371,7 +397,8 @@ fun NurseDashboardScreen(
                                     } else {
                                         Button(
                                             onClick = { viewModel.checkOut(activeShift.id, "Shift completed") },
-                                            modifier = Modifier.weight(1f)
+                                            shape = AppButtonShape,
+                                            modifier = Modifier.weight(1f).height(46.dp)
                                         ) {
                                             Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
@@ -482,13 +509,18 @@ fun NurseDashboardScreen(
                     }
                 }
                 item {
-                    OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth().testTag("nurse_sign_out_button")) {
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        shape = AppButtonShape,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("nurse_sign_out_button")
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(s.signOut)
                     }
                 }
             }
+        }
         }
     }
 

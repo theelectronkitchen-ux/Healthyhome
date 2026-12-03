@@ -2,9 +2,11 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -97,8 +99,11 @@ import com.example.data.util.InstalledUpiApp
 import com.example.data.util.UpiPaymentHelper
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
+import com.example.ui.components.AppButtonShape
+import com.example.ui.components.AppLargeButtonShape
 import com.example.ui.components.BookingWorkflowStepper
 import com.example.ui.components.CompanyContactCard
+import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.DatePickerDropdownField
 import com.example.ui.components.DirectUpiAppChooserPanel
 import com.example.ui.components.DirectUpiQuickPayCard
@@ -108,6 +113,7 @@ import com.example.ui.components.LanguageTogglePill
 import com.example.ui.components.LocationCaptureField
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.tabTransitionSpec
 import com.example.ui.viewmodel.HealthyHomeViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -145,6 +151,15 @@ fun PatientDashboardScreen(
     var reviewTargetBooking by remember { mutableStateOf<ServiceBooking?>(null) }
     var editingPatient by remember { mutableStateOf<PatientProfile?>(null) }
     var showComplaintDialog by remember { mutableStateOf(false) }
+
+    // Never exit directly on Back press: return to Home tab -> Admin Portal (if inspecting) -> Exit confirmation dialog
+    BackHandler(enabled = selectedTab != 0) {
+        selectedTab = 0
+    }
+    BackHandler(enabled = selectedTab == 0 && onOpenAdminPortal != null) {
+        onOpenAdminPortal?.invoke()
+    }
+    ConfirmExitBackHandler(enabled = selectedTab == 0 && onOpenAdminPortal == null)
 
     val primaryPatient = patients.firstOrNull()
     val unreadNotifCount = notifications.count { !it.readFlag }
@@ -238,79 +253,85 @@ fun PatientDashboardScreen(
             }
         }
     ) { padding ->
-        when (selectedTab) {
-            0 -> PatientHomeTab(
-                modifier = Modifier.padding(padding),
-                primaryPatient = primaryPatient,
-                profileCompletion = profileCompletion,
-                bookings = bookings,
-                cachedBookingsCount = cachedBookings.size,
-                companySettings = companySettings,
-                onBookService = { serviceName ->
-                    preselectedService = serviceName
-                    selectedTab = 1
-                },
-                onOpenBookings = { selectedTab = 2 },
-                onOpenPayments = { selectedTab = 3 },
-                onOpenSupport = { showComplaintDialog = true }
-            )
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = { tabTransitionSpec(initialState, targetState) },
+            label = "patient_tab_transition"
+        ) { tab ->
+            when (tab) {
+                0 -> PatientHomeTab(
+                    modifier = Modifier.padding(padding),
+                    primaryPatient = primaryPatient,
+                    profileCompletion = profileCompletion,
+                    bookings = bookings,
+                    cachedBookingsCount = cachedBookings.size,
+                    companySettings = companySettings,
+                    onBookService = { serviceName ->
+                        preselectedService = serviceName
+                        selectedTab = 1
+                    },
+                    onOpenBookings = { selectedTab = 2 },
+                    onOpenPayments = { selectedTab = 3 },
+                    onOpenSupport = { showComplaintDialog = true }
+                )
 
-            1 -> PatientBookServiceTab(
-                modifier = Modifier.padding(padding),
-                patients = patients,
-                initialService = preselectedService,
-                isBusy = isBusy,
-                onAddFamilyPatient = onAddFamilyPatient,
-                onMessage = viewModel::showToast,
-                onCreateBooking = { patient, service, addr, maps, date, shift, days, medReq, instr, payMethod, amount ->
-                    viewModel.createBooking(
-                        patient, service, addr, maps, date, shift, days,
-                        medReq, instr, payMethod, amount
-                    ) {
-                        selectedTab = 2
+                1 -> PatientBookServiceTab(
+                    modifier = Modifier.padding(padding),
+                    patients = patients,
+                    initialService = preselectedService,
+                    isBusy = isBusy,
+                    onAddFamilyPatient = onAddFamilyPatient,
+                    onMessage = viewModel::showToast,
+                    onCreateBooking = { patient, service, addr, maps, date, shift, days, medReq, instr, payMethod, amount ->
+                        viewModel.createBooking(
+                            patient, service, addr, maps, date, shift, days,
+                            medReq, instr, payMethod, amount
+                        ) {
+                            selectedTab = 2
+                        }
                     }
-                }
-            )
+                )
 
-            2 -> PatientBookingsTab(
-                modifier = Modifier.padding(padding),
-                bookings = bookings,
-                onCancelBooking = viewModel::cancelBooking,
-                onPayBooking = { paymentTargetBooking = it },
-                onReviewBooking = { reviewTargetBooking = it }
-            )
+                2 -> PatientBookingsTab(
+                    modifier = Modifier.padding(padding),
+                    bookings = bookings,
+                    onCancelBooking = viewModel::cancelBooking,
+                    onPayBooking = { paymentTargetBooking = it },
+                    onReviewBooking = { reviewTargetBooking = it }
+                )
 
-            3 -> PatientPaymentsAndMedicineTab(
-                modifier = Modifier.padding(padding),
-                bookings = bookings,
-                medicineOrders = medicineOrders,
-                companySettings = companySettings,
-                primaryPatient = primaryPatient,
-                isBusy = isBusy,
-                onSubmitBookingPayment = { paymentTargetBooking = it },
-                onPlaceMedicineOrder = { name, addr, meds, rxDraft, notes, payMethod, done ->
-                    viewModel.createMedicineOrder(name, addr, meds, rxDraft, notes, payMethod, done)
-                },
-                onMessage = viewModel::showToast
-            )
+                3 -> PatientPaymentsAndMedicineTab(
+                    modifier = Modifier.padding(padding),
+                    bookings = bookings,
+                    medicineOrders = medicineOrders,
+                    companySettings = companySettings,
+                    primaryPatient = primaryPatient,
+                    isBusy = isBusy,
+                    onSubmitBookingPayment = { paymentTargetBooking = it },
+                    onPlaceMedicineOrder = { name, addr, meds, rxDraft, notes, payMethod, done ->
+                        viewModel.createMedicineOrder(name, addr, meds, rxDraft, notes, payMethod, done)
+                    },
+                    onMessage = viewModel::showToast
+                )
 
-            4 -> PatientProfileTab(
-                modifier = Modifier.padding(padding),
-                patients = patients,
-                documents = documents,
-                complaints = complaints,
-                companySettings = companySettings,
-                onAddFamilyPatient = onAddFamilyPatient,
-                onEditPatient = { editingPatient = it },
-                onUploadDoc = { draft ->
-                    val pid = primaryPatient?.id ?: viewModel.currentUserId
-                    viewModel.uploadAdditionalDocument("PATIENT", pid, draft)
-                },
-                onDeleteDoc = viewModel::deleteDocument,
-                onOpenSupport = { showComplaintDialog = true },
-                onMessage = viewModel::showToast,
-                onSignOut = onSignOut
-            )
+                4 -> PatientProfileTab(
+                    modifier = Modifier.padding(padding),
+                    patients = patients,
+                    documents = documents,
+                    complaints = complaints,
+                    companySettings = companySettings,
+                    onAddFamilyPatient = onAddFamilyPatient,
+                    onEditPatient = { editingPatient = it },
+                    onUploadDoc = { draft ->
+                        val pid = primaryPatient?.id ?: viewModel.currentUserId
+                        viewModel.uploadAdditionalDocument("PATIENT", pid, draft)
+                    },
+                    onDeleteDoc = viewModel::deleteDocument,
+                    onOpenSupport = { showComplaintDialog = true },
+                    onMessage = viewModel::showToast,
+                    onSignOut = onSignOut
+                )
+            }
         }
     }
 
@@ -816,6 +837,7 @@ private fun PatientHomeTab(
                             }
                             FilledTonalButton(
                                 onClick = { onBookService(HealthcareCatalog.services.first().nameEn) },
+                                shape = AppButtonShape,
                                 modifier = Modifier.testTag("home_quick_book_button")
                             ) {
                                 Text(s.navBook)
@@ -922,7 +944,8 @@ private fun PatientHomeTab(
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = onOpenSupport,
-                modifier = Modifier.fillMaxWidth().testTag("raise_support_ticket_button")
+                shape = AppButtonShape,
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("raise_support_ticket_button")
             ) {
                 Icon(Icons.Default.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
@@ -1332,19 +1355,19 @@ private fun PatientBookingsTab(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (bk.status !in setOf("CANCELLED", "REJECTED") && bk.paymentStatus in setOf("UNPAID", "PARTIALLY_PAID")) {
-                            FilledTonalButton(onClick = { onPayBooking(bk) }, modifier = Modifier.weight(1f)) {
+                            FilledTonalButton(onClick = { onPayBooking(bk) }, shape = AppButtonShape, modifier = Modifier.weight(1f).height(46.dp)) {
                                 Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(s.t("Pay via UPI / Cash", "UPI / नकद भुगतान"))
                             }
                         }
                         if (bk.status !in setOf("COMPLETED", "CANCELLED", "REJECTED")) {
-                            OutlinedButton(onClick = { onCancelBooking(bk.id) }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { onCancelBooking(bk.id) }, shape = AppButtonShape, modifier = Modifier.weight(1f).height(46.dp)) {
                                 Text(s.cancel)
                             }
                         }
                         if (bk.status == "COMPLETED" && bk.rating == 0L) {
-                            Button(onClick = { onReviewBooking(bk) }, modifier = Modifier.weight(1f)) {
+                            Button(onClick = { onReviewBooking(bk) }, shape = AppButtonShape, modifier = Modifier.weight(1f).height(46.dp)) {
                                 Text(s.t("Leave Review", "समीक्षा दें"))
                             }
                         }
@@ -1581,7 +1604,8 @@ private fun PatientPaymentsAndMedicineTab(
                             }
                         },
                         enabled = !isBusy,
-                        modifier = Modifier.fillMaxWidth().testTag("submit_medicine_order_button")
+                        shape = AppLargeButtonShape,
+                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_medicine_order_button")
                     ) {
                         Text(s.t("Place Medicine Order", "दवा ऑर्डर भेजें"))
                     }
@@ -1740,16 +1764,18 @@ private fun PatientProfileTab(
         item {
             OutlinedButton(
                 onClick = onOpenSupport,
-                modifier = Modifier.fillMaxWidth()
+                shape = AppButtonShape,
+                modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
                 Icon(Icons.Default.SupportAgent, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(s.t("Need Help? Raise Ticket", "मदद चाहिए? टिकट दर्ज करें"))
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             OutlinedButton(
                 onClick = onSignOut,
-                modifier = Modifier.fillMaxWidth().testTag("sign_out_button")
+                shape = AppButtonShape,
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sign_out_button")
             ) {
                 Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
                 Spacer(Modifier.width(8.dp))

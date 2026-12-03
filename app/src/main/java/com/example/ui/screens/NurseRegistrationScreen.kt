@@ -57,6 +57,7 @@ import com.example.data.model.PendingDocumentDraft
 import com.example.data.model.ValidationUtils
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
+import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.DateOfBirthDropdownSection
 import com.example.ui.components.DocumentUploadSection
 import com.example.ui.components.DropdownField
@@ -105,6 +106,8 @@ fun NurseRegistrationScreen(
     val s = appStrings()
     if (onBack != null) {
         BackHandler { onBack() }
+    } else {
+        ConfirmExitBackHandler()
     }
 
     var fullName by rememberSaveable { mutableStateOf("") }

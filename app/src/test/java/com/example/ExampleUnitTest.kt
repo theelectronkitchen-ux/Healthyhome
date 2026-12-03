@@ -1,9 +1,12 @@
 package com.example
 
+import com.example.data.model.CompanyDefaults
 import com.example.data.model.HealthcareCatalog
 import com.example.data.model.ValidationUtils
 import com.example.data.util.UpiPaymentHelper
 import com.example.ui.components.calculateAgeFromIsoDate
+import com.example.ui.components.matchesMobileQuery
+import com.example.ui.components.normalizeMobileDigits
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -72,5 +75,16 @@ class ExampleUnitTest {
         assertTrue(HealthcareCatalog.districtsForState("Jharkhand").contains("Ranchi"))
         val age = calculateAgeFromIsoDate("1995-05-15")
         assertTrue(age != null && age in 25..45)
+    }
+
+    @Test
+    fun mobileLookupAndAdminEmails_workCorrectly() {
+        assertEquals("8210540780", normalizeMobileDigits("+91 82105-40780"))
+        assertTrue(matchesMobileQuery("821054", "+91 8210540780"))
+        assertTrue(matchesMobileQuery("+918210540780", "8210540780"))
+        assertFalse(matchesMobileQuery("99999", "8210540780"))
+        assertTrue(CompanyDefaults.BOOTSTRAPPED_ADMIN_EMAILS.contains("siddhubidh1@gmail.com"))
+        assertTrue(CompanyDefaults.BOOTSTRAPPED_ADMIN_EMAILS.contains("healthyhomehealthcare24@gmail.com"))
+        assertTrue(CompanyDefaults.BOOTSTRAPPED_ADMIN_EMAILS.contains("healthyhomehelathcare24@gmail.com"))
     }
 }
