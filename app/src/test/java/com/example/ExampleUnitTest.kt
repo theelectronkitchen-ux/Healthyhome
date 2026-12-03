@@ -1,6 +1,9 @@
 package com.example
 
+import com.example.data.model.HealthcareCatalog
 import com.example.data.model.ValidationUtils
+import com.example.data.util.UpiPaymentHelper
+import com.example.ui.components.calculateAgeFromIsoDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -47,5 +50,27 @@ class ExampleUnitTest {
         assertTrue(pt.startsWith("HHH-PT-"))
         assertTrue(nr.startsWith("HHH-NR-"))
         assertTrue(bk.startsWith("HHH-BK-"))
+    }
+
+    @Test
+    fun upiResponseParser_extractsStatusAndUtr() {
+        val success = UpiPaymentHelper.parseUpiResponseString(
+            "txnId=UPI123456&responseCode=00&ApprovalRefNo=412345678901&Status=SUCCESS&txnRef=HHH-BK-100001"
+        )
+        assertEquals("SUCCESS", success.status)
+        assertEquals("412345678901", success.bestReference)
+
+        val cancelled = UpiPaymentHelper.parseUpiResponseString("")
+        assertEquals("CANCELLED", cancelled.status)
+        assertEquals("", cancelled.bestReference)
+    }
+
+    @Test
+    fun dropdownCatalogAndDobHelpers_workCorrectly() {
+        assertEquals(0, HealthcareCatalog.parseExperienceYears("0 Years (Fresher)"))
+        assertEquals(20, HealthcareCatalog.parseExperienceYears("20+ Years"))
+        assertTrue(HealthcareCatalog.districtsForState("Jharkhand").contains("Ranchi"))
+        val age = calculateAgeFromIsoDate("1995-05-15")
+        assertTrue(age != null && age in 25..45)
     }
 }

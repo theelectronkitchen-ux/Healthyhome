@@ -33,7 +33,7 @@ service cloud.firestore {
       return isSignedIn() &&
              'email' in request.auth.token &&
              'email_verified' in request.auth.token &&
-             request.auth.token.email == 'siddhubidh1@gmail.com' &&
+             request.auth.token.email.lower() in ['siddhubidh1@gmail.com', 'healthyhomehealthcare24@gmail.com'] &&
              request.auth.token.email_verified == true;
     }
 

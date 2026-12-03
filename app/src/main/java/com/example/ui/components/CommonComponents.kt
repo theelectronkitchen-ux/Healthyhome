@@ -27,12 +27,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Cake
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
@@ -44,7 +48,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -52,6 +59,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -60,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -231,8 +240,11 @@ fun DropdownField(
             value = selected,
             onValueChange = {},
             readOnly = true,
-            label = { Text(label) },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
             modifier = Modifier
                 .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                 .fillMaxWidth()
@@ -243,14 +255,450 @@ fun DropdownField(
             onDismissRequest = { expanded = false }
         ) {
             options.forEach { option ->
+                val isSelected = option == selected
                 DropdownMenuItem(
-                    text = { Text(option) },
+                    text = {
+                        Text(
+                            text = option,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    trailingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else null,
                     onClick = {
                         onSelect(option)
                         expanded = false
                     }
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun DropdownWithOtherField(
+    label: String,
+    value: String,
+    options: List<String>,
+    onValueChange: (String) -> Unit,
+    otherLabel: String,
+    modifier: Modifier = Modifier,
+    testTag: String = "dropdown_other_field"
+) {
+    val normalizedOptions = remember(options) {
+        if ("Other" in options) options else options + "Other"
+    }
+    var customMode by remember(options) {
+        mutableStateOf(value.isNotBlank() && value !in normalizedOptions)
+    }
+    val dropdownDisplay = if (customMode || (value.isNotBlank() && value !in normalizedOptions)) {
+        "Other"
+    } else {
+        value.ifBlank { normalizedOptions.first() }
+    }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        DropdownField(
+            label = label,
+            selected = dropdownDisplay,
+            options = normalizedOptions,
+            onSelect = { picked ->
+                if (picked == "Other") {
+                    customMode = true
+                    if (value in normalizedOptions) onValueChange("")
+                } else {
+                    customMode = false
+                    onValueChange(picked)
+                }
+            },
+            testTag = testTag
+        )
+        if (customMode) {
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                label = { Text(otherLabel) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${testTag}_custom_input")
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun MultiSelectDropdownField(
+    label: String,
+    selectedItems: Set<String>,
+    options: List<String>,
+    onSelectionChange: (Set<String>) -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "multi_select_dropdown"
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val summary = remember(selectedItems) {
+        when {
+            selectedItems.isEmpty() -> ""
+            selectedItems.size <= 3 -> selectedItems.joinToString(", ")
+            else -> "${selectedItems.take(2).joinToString(", ")} +${selectedItems.size - 2} more"
+        }
+    }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ExposedDropdownMenuBox(
+            expanded = expanded,
+            onExpandedChange = { expanded = !expanded },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedTextField(
+                value = summary,
+                onValueChange = {},
+                readOnly = true,
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                label = { Text("$label (${selectedItems.size})") },
+                placeholder = { Text("Select options") },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+                modifier = Modifier
+                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                    .fillMaxWidth()
+                    .testTag(testTag)
+            )
+            ExposedDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false }
+            ) {
+                options.forEach { option ->
+                    val checked = option in selectedItems
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = null
+                                )
+                                Text(
+                                    text = option,
+                                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
+                        },
+                        onClick = {
+                            val updated = if (checked) selectedItems - option else selectedItems + option
+                            onSelectionChange(updated)
+                        }
+                    )
+                }
+            }
+        }
+
+        if (selectedItems.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                selectedItems.forEach { item ->
+                    InputChip(
+                        selected = true,
+                        onClick = { onSelectionChange(selectedItems - item) },
+                        label = { Text(item, style = MaterialTheme.typography.labelMedium) },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove $item",
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val monthLabels = listOf(
+    "01 - Jan", "02 - Feb", "03 - Mar", "04 - Apr", "05 - May", "06 - Jun",
+    "07 - Jul", "08 - Aug", "09 - Sep", "10 - Oct", "11 - Nov", "12 - Dec"
+)
+
+private fun maxDaysInMonth(year: Int, month: Int): Int {
+    val cal = java.util.Calendar.getInstance()
+    cal.set(java.util.Calendar.YEAR, year)
+    cal.set(java.util.Calendar.MONTH, (month - 1).coerceIn(0, 11))
+    cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+    return cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+}
+
+fun calculateAgeFromIsoDate(isoDate: String): Int? {
+    val parts = isoDate.split("-")
+    if (parts.size != 3) return null
+    val y = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    val d = parts[2].toIntOrNull() ?: return null
+    val today = java.util.Calendar.getInstance()
+    var age = today.get(java.util.Calendar.YEAR) - y
+    val curMonth = today.get(java.util.Calendar.MONTH) + 1
+    val curDay = today.get(java.util.Calendar.DAY_OF_MONTH)
+    if (curMonth < m || (curMonth == m && curDay < d)) age -= 1
+    return age.coerceIn(0, 120)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DateOfBirthDropdownSection(
+    label: String,
+    isoDate: String,
+    onDateChange: (String) -> Unit,
+    minYear: Int = 1930,
+    maxYear: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR),
+    modifier: Modifier = Modifier,
+    testTag: String = "dob_dropdown_section"
+) {
+    val s = appStrings()
+    val parsedParts = remember(isoDate) {
+        val parts = isoDate.split("-")
+        val y = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(minYear, maxYear) ?: 1995
+        val m = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 12) ?: 5
+        val maxD = maxDaysInMonth(y, m)
+        val d = parts.getOrNull(2)?.toIntOrNull()?.coerceIn(1, maxD) ?: 15
+        Triple(y, m, d)
+    }
+    val selectedYear = parsedParts.first
+    val selectedMonth = parsedParts.second
+    val selectedDay = parsedParts.third
+
+    val years = remember(minYear, maxYear) {
+        (maxYear downTo minYear).map { it.toString() }
+    }
+    val days = remember(selectedYear, selectedMonth) {
+        (1..maxDaysInMonth(selectedYear, selectedMonth)).map { "%02d".format(it) }
+    }
+    val computedAge = remember(isoDate) { calculateAgeFromIsoDate(isoDate) }
+    var showCalendarDialog by remember { mutableStateOf(false) }
+
+    fun emitDate(year: Int, month: Int, day: Int) {
+        val clampedDay = day.coerceIn(1, maxDaysInMonth(year, month))
+        onDateChange(String.format(java.util.Locale.US, "%04d-%02d-%02d", year, month, clampedDay))
+    }
+
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Cake,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (computedAge != null) {
+                            Text(
+                                text = s.t(
+                                    "Selected: $isoDate ($computedAge yrs)",
+                                    "चयनित: $isoDate ($computedAge वर्ष)"
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = { showCalendarDialog = true },
+                    modifier = Modifier.testTag("${testTag}_calendar_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CalendarMonth,
+                        contentDescription = "Open Calendar",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DropdownField(
+                    label = s.t("Day", "दिन"),
+                    selected = "%02d".format(selectedDay),
+                    options = days,
+                    onSelect = { dayStr -> emitDate(selectedYear, selectedMonth, dayStr.toIntOrNull() ?: selectedDay) },
+                    modifier = Modifier.weight(0.28f),
+                    testTag = "${testTag}_day"
+                )
+                DropdownField(
+                    label = s.t("Month", "माह"),
+                    selected = monthLabels[(selectedMonth - 1).coerceIn(0, 11)],
+                    options = monthLabels,
+                    onSelect = { monthLabel ->
+                        val monthIdx = monthLabels.indexOf(monthLabel) + 1
+                        if (monthIdx in 1..12) emitDate(selectedYear, monthIdx, selectedDay)
+                    },
+                    modifier = Modifier.weight(0.38f),
+                    testTag = "${testTag}_month"
+                )
+                DropdownField(
+                    label = s.t("Year", "वर्ष"),
+                    selected = selectedYear.toString(),
+                    options = years,
+                    onSelect = { yearStr -> emitDate(yearStr.toIntOrNull() ?: selectedYear, selectedMonth, selectedDay) },
+                    modifier = Modifier.weight(0.34f),
+                    testTag = "${testTag}_year"
+                )
+            }
+        }
+    }
+
+    if (showCalendarDialog) {
+        val initialMillis = remember(selectedYear, selectedMonth, selectedDay) {
+            val utc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+            utc.clear()
+            utc.set(selectedYear, selectedMonth - 1, selectedDay)
+            utc.timeInMillis
+        }
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showCalendarDialog = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            val utc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+                            utc.timeInMillis = millis
+                            emitDate(
+                                utc.get(java.util.Calendar.YEAR),
+                                utc.get(java.util.Calendar.MONTH) + 1,
+                                utc.get(java.util.Calendar.DAY_OF_MONTH)
+                            )
+                        }
+                        showCalendarDialog = false
+                    }
+                ) { Text(s.t("Select", "चुनें")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCalendarDialog = false }) { Text(s.cancel) }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DatePickerDropdownField(
+    label: String,
+    isoDate: String,
+    onDateChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "date_picker_field"
+) {
+    val s = appStrings()
+    var showDialog by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = isoDate,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(Icons.Default.CalendarMonth, contentDescription = null) },
+            trailingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Pick date") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag)
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clickable { showDialog = true }
+        )
+    }
+
+    if (showDialog) {
+        val initialMillis = remember(isoDate) {
+            val parts = isoDate.split("-")
+            val utc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+            utc.clear()
+            if (parts.size == 3) {
+                val y = parts[0].toIntOrNull() ?: utc.get(java.util.Calendar.YEAR)
+                val m = (parts[1].toIntOrNull() ?: 1) - 1
+                val d = parts[2].toIntOrNull() ?: 1
+                utc.set(y, m.coerceIn(0, 11), d.coerceIn(1, 31))
+                utc.timeInMillis
+            } else {
+                System.currentTimeMillis()
+            }
+        }
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDialog = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            val utc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+                            utc.timeInMillis = millis
+                            val formatted = String.format(
+                                java.util.Locale.US,
+                                "%04d-%02d-%02d",
+                                utc.get(java.util.Calendar.YEAR),
+                                utc.get(java.util.Calendar.MONTH) + 1,
+                                utc.get(java.util.Calendar.DAY_OF_MONTH)
+                            )
+                            onDateChange(formatted)
+                        }
+                        showDialog = false
+                    }
+                ) { Text(s.t("Select", "चुनें")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDialog = false }) { Text(s.cancel) }
+            }
+        ) {
+            DatePicker(state = datePickerState)
         }
     }
 }

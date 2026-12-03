@@ -28,7 +28,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,11 +52,15 @@ import com.example.data.model.PendingDocumentDraft
 import com.example.data.model.ValidationUtils
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
+import com.example.ui.components.DateOfBirthDropdownSection
+import com.example.ui.components.DatePickerDropdownField
 import com.example.ui.components.DocumentUploadSection
 import com.example.ui.components.DropdownField
+import com.example.ui.components.DropdownWithOtherField
 import com.example.ui.components.LanguageTogglePill
 import com.example.ui.components.LocationCaptureField
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.calculateAgeFromIsoDate
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -105,7 +108,8 @@ fun PatientRegistrationScreen(
 
     // RememberSaveable preserves all entered form data seamlessly across language switches!
     var fullName by rememberSaveable { mutableStateOf("") }
-    var ageText by rememberSaveable { mutableStateOf("") }
+    var dateOfBirth by rememberSaveable { mutableStateOf("1970-01-15") }
+    var ageText by rememberSaveable { mutableStateOf((calculateAgeFromIsoDate("1970-01-15") ?: 55).toString()) }
     var gender by rememberSaveable { mutableStateOf("MALE") }
     var mobile by rememberSaveable { mutableStateOf("") }
     var alternateMobile by rememberSaveable { mutableStateOf("") }
@@ -199,6 +203,19 @@ fun PatientRegistrationScreen(
                 modifier = Modifier.fillMaxWidth().testTag("patient_name_input")
             )
 
+            DateOfBirthDropdownSection(
+                label = s.dobLabel,
+                isoDate = dateOfBirth,
+                onDateChange = { newDob ->
+                    dateOfBirth = newDob
+                    calculateAgeFromIsoDate(newDob)?.let { computed ->
+                        ageText = computed.toString()
+                    }
+                },
+                minYear = 1920,
+                testTag = "patient_dob_dropdown"
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -209,7 +226,8 @@ fun PatientRegistrationScreen(
                     label = { Text(s.ageLabel) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
-                    modifier = Modifier.weight(0.4f).testTag("patient_age_input")
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(0.38f).testTag("patient_age_input")
                 )
                 OutlinedTextField(
                     value = mobile,
@@ -217,23 +235,25 @@ fun PatientRegistrationScreen(
                     label = { Text(s.mobileLabel) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     singleLine = true,
-                    modifier = Modifier.weight(0.6f).testTag("patient_mobile_input")
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(0.62f).testTag("patient_mobile_input")
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(s.genderLabel, style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("MALE" to s.t("Male", "पुरुष"), "FEMALE" to s.t("Female", "महिला"), "OTHER" to s.t("Other", "अन्य"))
-                        .forEach { (key, label) ->
-                            FilterChip(
-                                selected = gender == key,
-                                onClick = { gender = key },
-                                label = { Text(label) }
-                            )
-                        }
-                }
-            }
+            val genderOptions = listOf(
+                "MALE" to s.t("Male", "पुरुष"),
+                "FEMALE" to s.t("Female", "महिला"),
+                "OTHER" to s.t("Other", "अन्य")
+            )
+            DropdownField(
+                label = s.genderLabel,
+                selected = genderOptions.firstOrNull { it.first == gender }?.second ?: genderOptions.first().second,
+                options = genderOptions.map { it.second },
+                onSelect = { chosen ->
+                    gender = genderOptions.firstOrNull { it.second == chosen }?.first ?: "MALE"
+                },
+                testTag = "patient_gender_dropdown"
+            )
 
             OutlinedTextField(
                 value = alternateMobile,
@@ -241,6 +261,7 @@ fun PatientRegistrationScreen(
                 label = { Text(s.altMobileLabel) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -256,16 +277,18 @@ fun PatientRegistrationScreen(
                 onValueChange = { completeAddress = it },
                 label = { Text(s.completeAddressLabel) },
                 minLines = 2,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().testTag("patient_address_input")
             )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = country,
-                    onValueChange = { country = it },
-                    label = { Text(s.countryLabel) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
+                DropdownField(
+                    label = s.countryLabel,
+                    selected = country,
+                    options = HealthcareCatalog.countries,
+                    onSelect = { country = it },
+                    modifier = Modifier.weight(1f),
+                    testTag = "patient_country_dropdown"
                 )
                 OutlinedTextField(
                     value = pinCode,
@@ -273,6 +296,7 @@ fun PatientRegistrationScreen(
                     label = { Text(s.pinCodeLabel) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f).testTag("patient_pin_input")
                 )
             }
@@ -281,26 +305,33 @@ fun PatientRegistrationScreen(
                 label = s.stateLabel,
                 selected = state,
                 options = HealthcareCatalog.indianStates,
-                onSelect = { state = it },
+                onSelect = { newState ->
+                    state = newState
+                    val validDistricts = HealthcareCatalog.districtsForState(newState)
+                    if (district !in validDistricts) district = validDistricts.first()
+                    val validCities = HealthcareCatalog.citiesForState(newState)
+                    if (city !in validCities) city = validCities.first()
+                },
                 testTag = "patient_state_dropdown"
             )
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = district,
-                    onValueChange = { district = it },
-                    label = { Text(s.districtLabel) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = city,
-                    onValueChange = { city = it },
-                    label = { Text(s.cityLabel) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            DropdownWithOtherField(
+                label = s.districtLabel,
+                value = district,
+                options = HealthcareCatalog.districtsForState(state),
+                onValueChange = { district = it },
+                otherLabel = s.t("Enter District Name", "जिला का नाम लिखें"),
+                testTag = "patient_district_dropdown"
+            )
+
+            DropdownWithOtherField(
+                label = s.cityLabel,
+                value = city,
+                options = HealthcareCatalog.citiesForState(state),
+                onValueChange = { city = it },
+                otherLabel = s.t("Enter City Name", "शहर का नाम लिखें"),
+                testTag = "patient_city_dropdown"
+            )
 
             LocationCaptureField(
                 mapsLink = mapsLink,
@@ -324,25 +355,24 @@ fun PatientRegistrationScreen(
                 onValueChange = { medicalCondition = it },
                 label = { Text(s.medicalConditionLabel) },
                 minLines = 2,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = preferredStartDate,
-                    onValueChange = { preferredStartDate = it },
-                    label = { Text(s.startDateLabel) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = preferredLanguage,
-                    onValueChange = { preferredLanguage = it },
-                    label = { Text(s.prefLanguageLabel) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            DatePickerDropdownField(
+                label = s.startDateLabel,
+                isoDate = preferredStartDate,
+                onDateChange = { preferredStartDate = it },
+                testTag = "patient_start_date_picker"
+            )
+
+            DropdownField(
+                label = s.prefLanguageLabel,
+                selected = preferredLanguage,
+                options = HealthcareCatalog.allRegionalLanguages,
+                onSelect = { preferredLanguage = it },
+                testTag = "patient_language_dropdown"
+            )
 
             DropdownField(
                 label = s.shiftLabel,

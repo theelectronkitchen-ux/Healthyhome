@@ -33,6 +33,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.CaregiverProfile
+import com.example.data.model.CompanyDefaults
 import com.example.data.model.CompanySettings
 import com.example.data.model.ServiceBooking
 import com.example.data.model.UserDocument
@@ -455,6 +457,26 @@ fun AdminDashboardScreen(
                     item { OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
                     item { OutlinedTextField(upiId, { upiId = it }, label = { Text("Official UPI ID") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("admin_upi_input")) }
                     item { OutlinedTextField(upiPayee, { upiPayee = it }, label = { Text("UPI Payee Name") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+                    item {
+                        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    s.t("Authorized Admin Accounts", "अधिकृत एडमिन खाते"),
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                CompanyDefaults.BOOTSTRAPPED_ADMIN_EMAILS.sorted().forEach { adminEmail ->
+                                    Text(
+                                        "• $adminEmail",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
                     item {
                         Button(
                             onClick = {

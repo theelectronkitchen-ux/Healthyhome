@@ -4,8 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,7 +29,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,13 +57,16 @@ import com.example.data.model.PendingDocumentDraft
 import com.example.data.model.ValidationUtils
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
+import com.example.ui.components.DateOfBirthDropdownSection
 import com.example.ui.components.DocumentUploadSection
 import com.example.ui.components.DropdownField
+import com.example.ui.components.DropdownWithOtherField
 import com.example.ui.components.LanguageTogglePill
 import com.example.ui.components.LocationCaptureField
+import com.example.ui.components.MultiSelectDropdownField
 import com.example.ui.components.SectionHeader
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NurseRegistrationScreen(
     currentLanguage: AppLanguage,
@@ -117,9 +117,9 @@ fun NurseRegistrationScreen(
 
     var profession by rememberSaveable { mutableStateOf(HealthcareCatalog.nurseProfessions.first()) }
     var councilRegNumber by rememberSaveable { mutableStateOf("") }
-    var yearsExpText by rememberSaveable { mutableStateOf("2") }
+    var experienceOption by rememberSaveable { mutableStateOf("2 Years") }
     var selectedLanguagesCsv by rememberSaveable { mutableStateOf("Hindi,English") }
-    var preferredWorkingArea by rememberSaveable { mutableStateOf("Ranchi") }
+    var preferredWorkingArea by rememberSaveable { mutableStateOf("Ranchi (All Areas)") }
     var expectedSalaryText by rememberSaveable { mutableStateOf("15000") }
     var preferredShift by rememberSaveable { mutableStateOf(HealthcareCatalog.shiftOptions.first()) }
 
@@ -235,37 +235,39 @@ fun NurseRegistrationScreen(
                 modifier = Modifier.fillMaxWidth().testTag("nurse_father_input")
             )
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = dateOfBirth,
-                    onValueChange = { dateOfBirth = it },
-                    label = { Text(s.dobLabel) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = mobile,
-                    onValueChange = { mobile = it.filter { c -> c.isDigit() }.take(10) },
-                    label = { Text(s.mobileLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f).testTag("nurse_mobile_input")
-                )
-            }
+            DateOfBirthDropdownSection(
+                label = s.dobLabel,
+                isoDate = dateOfBirth,
+                onDateChange = { dateOfBirth = it },
+                minYear = 1955,
+                maxYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) - 18,
+                testTag = "nurse_dob_dropdown"
+            )
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(s.genderLabel, style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("FEMALE" to s.t("Female", "महिला"), "MALE" to s.t("Male", "पुरुष"), "OTHER" to s.t("Other", "अन्य"))
-                        .forEach { (key, label) ->
-                            FilterChip(
-                                selected = gender == key,
-                                onClick = { gender = key },
-                                label = { Text(label) }
-                            )
-                        }
-                }
-            }
+            OutlinedTextField(
+                value = mobile,
+                onValueChange = { mobile = it.filter { c -> c.isDigit() }.take(10) },
+                label = { Text(s.mobileLabel) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("nurse_mobile_input")
+            )
+
+            val nurseGenderOptions = listOf(
+                "FEMALE" to s.t("Female", "महिला"),
+                "MALE" to s.t("Male", "पुरुष"),
+                "OTHER" to s.t("Other", "अन्य")
+            )
+            DropdownField(
+                label = s.genderLabel,
+                selected = nurseGenderOptions.firstOrNull { it.first == gender }?.second ?: nurseGenderOptions.first().second,
+                options = nurseGenderOptions.map { it.second },
+                onSelect = { chosen ->
+                    gender = nurseGenderOptions.firstOrNull { it.second == chosen }?.first ?: "FEMALE"
+                },
+                testTag = "nurse_gender_dropdown"
+            )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -314,32 +316,31 @@ fun NurseRegistrationScreen(
                 modifier = Modifier.fillMaxWidth().testTag("nurse_council_input")
             )
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = yearsExpText,
-                    onValueChange = { yearsExpText = it.filter { c -> c.isDigit() }.take(2) },
-                    label = { Text(s.experienceLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(0.45f)
-                )
-                OutlinedTextField(
-                    value = expectedSalaryText,
-                    onValueChange = { expectedSalaryText = it.filter { c -> c.isDigit() }.take(6) },
-                    label = { Text(s.expectedSalaryLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(0.55f)
-                )
-            }
+            DropdownField(
+                label = s.experienceLabel,
+                selected = experienceOption,
+                options = HealthcareCatalog.experienceOptions,
+                onSelect = { experienceOption = it },
+                testTag = "nurse_experience_dropdown"
+            )
 
             OutlinedTextField(
-                value = preferredWorkingArea,
-                onValueChange = { preferredWorkingArea = it },
-                label = { Text(s.workingAreaLabel) },
-                placeholder = { Text("Kanke Road, Lalpur, Morabadi, Ranchi") },
+                value = expectedSalaryText,
+                onValueChange = { expectedSalaryText = it.filter { c -> c.isDigit() }.take(6) },
+                label = { Text(s.expectedSalaryLabel) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
+            )
+
+            DropdownWithOtherField(
+                label = s.workingAreaLabel,
+                value = preferredWorkingArea,
+                options = HealthcareCatalog.workingAreas,
+                onValueChange = { preferredWorkingArea = it },
+                otherLabel = s.t("Enter Preferred Working Area", "पसंदीदा कार्य क्षेत्र लिखें"),
+                testTag = "nurse_working_area_dropdown"
             )
 
             DropdownField(
@@ -350,29 +351,16 @@ fun NurseRegistrationScreen(
                 testTag = "nurse_shift_dropdown"
             )
 
-            // Multi-select 20 Indian & Jharkhand Regional Languages
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "${s.languagesKnownLabel} (${selectedLanguages.size})",
-                    style = MaterialTheme.typography.titleSmall
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    HealthcareCatalog.allRegionalLanguages.forEach { lang ->
-                        val chosen = lang in selectedLanguages
-                        FilterChip(
-                            selected = chosen,
-                            onClick = {
-                                val updated = if (chosen) selectedLanguages - lang else selectedLanguages + lang
-                                selectedLanguagesCsv = updated.joinToString(",")
-                            },
-                            label = { Text(lang, style = MaterialTheme.typography.labelMedium) }
-                        )
-                    }
-                }
-            }
+            // Multi-select Dropdown for all 20 Indian & Jharkhand Regional Languages
+            MultiSelectDropdownField(
+                label = s.languagesKnownLabel,
+                selectedItems = selectedLanguages,
+                options = HealthcareCatalog.allRegionalLanguages,
+                onSelectionChange = { updated ->
+                    selectedLanguagesCsv = updated.joinToString(",")
+                },
+                testTag = "nurse_languages_dropdown"
+            )
 
             // 3. HOME ADDRESS & LOCATION
             SectionHeader(Icons.Default.Home, s.homeAddressSection)
@@ -382,16 +370,18 @@ fun NurseRegistrationScreen(
                 onValueChange = { completeAddress = it },
                 label = { Text(s.completeAddressLabel) },
                 minLines = 2,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().testTag("nurse_address_input")
             )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = country,
-                    onValueChange = { country = it },
-                    label = { Text(s.countryLabel) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
+                DropdownField(
+                    label = s.countryLabel,
+                    selected = country,
+                    options = HealthcareCatalog.countries,
+                    onSelect = { country = it },
+                    modifier = Modifier.weight(1f),
+                    testTag = "nurse_country_dropdown"
                 )
                 OutlinedTextField(
                     value = pinCode,
@@ -399,6 +389,7 @@ fun NurseRegistrationScreen(
                     label = { Text(s.pinCodeLabel) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f).testTag("nurse_pin_input")
                 )
             }
@@ -407,25 +398,33 @@ fun NurseRegistrationScreen(
                 label = s.stateLabel,
                 selected = state,
                 options = HealthcareCatalog.indianStates,
-                onSelect = { state = it }
+                onSelect = { newState ->
+                    state = newState
+                    val validDistricts = HealthcareCatalog.districtsForState(newState)
+                    if (district !in validDistricts) district = validDistricts.first()
+                    val validCities = HealthcareCatalog.citiesForState(newState)
+                    if (city !in validCities) city = validCities.first()
+                },
+                testTag = "nurse_state_dropdown"
             )
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = district,
-                    onValueChange = { district = it },
-                    label = { Text(s.districtLabel) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = city,
-                    onValueChange = { city = it },
-                    label = { Text(s.cityLabel) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            DropdownWithOtherField(
+                label = s.districtLabel,
+                value = district,
+                options = HealthcareCatalog.districtsForState(state),
+                onValueChange = { district = it },
+                otherLabel = s.t("Enter District Name", "जिला का नाम लिखें"),
+                testTag = "nurse_district_dropdown"
+            )
+
+            DropdownWithOtherField(
+                label = s.cityLabel,
+                value = city,
+                options = HealthcareCatalog.citiesForState(state),
+                onValueChange = { city = it },
+                otherLabel = s.t("Enter City Name", "शहर का नाम लिखें"),
+                testTag = "nurse_city_dropdown"
+            )
 
             LocationCaptureField(
                 mapsLink = mapsLink,
@@ -507,20 +506,22 @@ fun NurseRegistrationScreen(
 
             Button(
                 onClick = {
-                    val exp = yearsExpText.toIntOrNull()
+                    val exp = HealthcareCatalog.parseExperienceYears(experienceOption)
                     val sal = expectedSalaryText.toIntOrNull()
                     val idErr = ValidationUtils.validateGovernmentId(govIdType, govIdNumber)
                     validationError = when {
                         fullName.trim().length < 2 -> s.t("Please enter full name.", "कृपया पूरा नाम दर्ज करें।")
                         fatherName.trim().length < 2 -> s.t("Please enter father's name.", "कृपया पिता का नाम दर्ज करें।")
-                        dateOfBirth.trim().length < 6 -> s.t("Please enter date of birth.", "कृपया जन्म तिथि दर्ज करें।")
+                        dateOfBirth.trim().length < 6 -> s.t("Please select date of birth.", "कृपया जन्म तिथि चुनें।")
                         !ValidationUtils.isValidIndianMobile(mobile) -> s.t("Enter a valid 10-digit Indian mobile number.", "कृपया 10 अंकों का मान्य मोबाइल नंबर दर्ज करें।")
                         councilRequired && councilRegNumber.trim().length < 3 -> s.t("Nursing Council Registration No. is required for $profession.", "$profession के लिए नर्सिंग काउंसिल पंजीकरण संख्या आवश्यक है।")
-                        exp == null || exp !in 0..60 -> s.t("Enter valid years of experience.", "कृपया मान्य अनुभव वर्ष दर्ज करें।")
+                        exp !in 0..60 -> s.t("Select valid years of experience.", "कृपया मान्य अनुभव वर्ष चुनें।")
                         selectedLanguages.isEmpty() -> s.t("Select at least one language known.", "कम से कम एक भाषा चुनें।")
-                        preferredWorkingArea.trim().length < 2 -> s.t("Enter preferred working area.", "कृपया कार्य क्षेत्र दर्ज करें।")
+                        preferredWorkingArea.trim().length < 2 -> s.t("Select or enter preferred working area.", "कृपया कार्य क्षेत्र चुनें या लिखें।")
                         sal == null || sal !in 0..500000 -> s.t("Enter a valid expected monthly salary.", "कृपया मान्य अपेक्षित वेतन दर्ज करें।")
                         completeAddress.trim().length < 4 -> s.t("Enter complete home address.", "कृपया पूरा घर का पता दर्ज करें।")
+                        district.trim().length < 2 -> s.t("Select or enter district.", "कृपया जिला चुनें या लिखें।")
+                        city.trim().length < 2 -> s.t("Select or enter city.", "कृपया शहर चुनें या लिखें।")
                         !ValidationUtils.isValidPinCode(pinCode) -> s.t("Enter a valid 6-digit PIN code.", "कृपया 6 अंकों का पिन कोड दर्ज करें।")
                         !ValidationUtils.isValidSafeMapsUrl(mapsLink) -> s.t("Maps link must start with https:// or http://", "मैप्स लिंक https:// से शुरू होना चाहिए")
                         idErr != null -> idErr
@@ -531,7 +532,7 @@ fun NurseRegistrationScreen(
                         onSubmit(
                             fullName, fatherName, dateOfBirth, gender, mobile,
                             alternateMobile, emergencyContact, completeAddress,
-                            profession, councilRegNumber, exp!!, selectedLanguages.toList(),
+                            profession, councilRegNumber, exp, selectedLanguages.toList(),
                             preferredWorkingArea, sal!!, preferredShift,
                             country, state, district, city, pinCode, mapsLink,
                             govIdType, govIdNumber, drafts

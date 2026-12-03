@@ -134,6 +134,23 @@ data class BilingualStrings(
     val navOverview get() = t("Overview", "सारांश")
     val navDuties get() = t("Duties", "ड्यूटी")
     val navDocuments get() = t("Documents", "दस्तावेज़")
+    val navSalary get() = t("Salary", "वेतन")
+    val navChat get() = t("Chat", "चैट")
+
+    // New Module Labels
+    val verifyMapsLink get() = t("Verify Maps Coordinates", "मैप्स लोकेशन सत्यापित करें")
+    val gpsGeofenceTitle get() = t("30m GPS Attendance Geofence", "30 मीटर GPS उपस्थिति जियोफेंस")
+    val checkGpsAndCheckIn get() = t("Verify 30m GPS & Auto Check-In", "30m GPS जांच व ऑटो चेक-इन")
+    val requestGpsException get() = t("Request Admin GPS Exception", "एडमिन GPS अपवाद अनुरोध")
+    val navigateMaps get() = t("Navigate via Google Maps", "गूगल मैप्स नेविगेशन")
+    val payViaUpiApp get() = t("Pay via UPI App", "UPI ऐप से भुगतान करें")
+    val downloadReceiptPdf get() = t("Download Receipt PDF", "रसीद PDF डाउनलोड")
+    val downloadSalarySlip get() = t("Download Salary Slip PDF", "वेतन पर्ची PDF")
+    val whatsappSupport get() = t("WhatsApp Support", "व्हाट्सऐप सहायता")
+    val phoneHiddenNotice get() = t(
+        "Phone numbers stay private until Admin approves booking and assigns a verified Nurse.",
+        "एडमिन द्वारा बुकिंग स्वीकृति और नर्स नियुक्ति के बाद ही फ़ोन नंबर दिखाई देते हैं।"
+    )
 
     // Business Notices
     val bookingPendingBanner get() = t(
@@ -145,8 +162,8 @@ data class BilingualStrings(
         "आपका आवेदन एडमिन दस्तावेज़ सत्यापन की प्रतीक्षा में है। स्वीकृति के बाद ड्यूटी मिलेगी।"
     )
     val upiPendingBanner get() = t(
-        "Phase 1 Payments: Cash & UPI only. UPI references stay PENDING VERIFICATION until verified by Admin.",
-        "फेज़ 1 भुगतान: केवल कैश और UPI। एडमिन सत्यापन के बाद ही UPI भुगतान PAID माना जाएगा।"
+        "Direct UPI (8210540780@ybl) & Cash: UPI submissions stay PENDING VERIFICATION until Admin verifies UTR.",
+        "डायरेक्ट UPI (8210540780@ybl) व कैश: एडमिन द्वारा UTR सत्यापन के बाद ही भुगतान PAID माना जाएगा।"
     )
 
     fun statusLabel(status: String): String = when (status) {
@@ -170,6 +187,11 @@ data class BilingualStrings(
         "REFUNDED" -> t("Refunded", "रिफंड")
         "OPEN" -> t("Open", "खुला")
         "RESOLVED" -> t("Resolved", "समाधान हो गया")
+        "DRAFT" -> t("Draft", "ड्राफ्ट")
+        "FULL_DAY" -> t("Full Day", "पूरा दिन")
+        "HALF_DAY" -> t("Half Day", "आधा दिन")
+        "CHECKED_IN" -> t("Checked In", "चेक-इन")
+        "CHECKED_OUT" -> t("Checked Out", "चेक-आउट")
         else -> status.replace('_', ' ')
     }
 }

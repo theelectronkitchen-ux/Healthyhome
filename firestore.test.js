@@ -387,3 +387,32 @@ test("Private document isolation and verification workflow", async () => {
     })
   );
 });
+
+test("Second admin email healthyhomehealthcare24@gmail.com has full verified admin access", async () => {
+  const secondAdminDb = testEnv.authenticatedContext("admin_company_05", {
+    email: "healthyhomehealthcare24@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const spoofedSecondAdminDb = testEnv.authenticatedContext("spoof_06", {
+    email: "healthyhomehealthcare24@gmail.com",
+    email_verified: false,
+  }).firestore();
+
+  await assertSucceeds(
+    secondAdminDb.collection("company_settings").doc("main").set({
+      companyName: "Healthy Home Healthcare",
+      tagline: "Your Health Comes First!",
+      address: "Raj Complex, Kanke Road, Ranchi, Jharkhand, India",
+      phone: "+91 8210540780",
+      email: "healthyhomehealthcare24@gmail.com",
+      website: "https://healthyhomehealthc.wixsite.com/website",
+      upiId: "healthyhomehealthcare@upi",
+      upiPayeeName: "Healthy Home Healthcare",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  await assertSucceeds(secondAdminDb.collection("audit_logs").get());
+  await assertFails(spoofedSecondAdminDb.collection("audit_logs").get());
+});
+

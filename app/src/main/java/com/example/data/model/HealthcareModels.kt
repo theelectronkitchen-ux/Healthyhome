@@ -16,9 +16,13 @@ object CompanyDefaults {
     const val PHONE = "+91 8210540780"
     const val EMAIL = "healthyhomehealthcare24@gmail.com"
     const val WEBSITE = "https://healthyhomehealthc.wixsite.com/website"
-    const val DEFAULT_UPI_ID = "healthyhomehealthcare@upi"
+    const val DEFAULT_UPI_ID = "8210540780@ybl"
     const val DEFAULT_UPI_PAYEE = "Healthy Home Healthcare"
     const val BOOTSTRAPPED_ADMIN_EMAIL = "siddhubidh1@gmail.com"
+    val BOOTSTRAPPED_ADMIN_EMAILS = setOf(
+        "siddhubidh1@gmail.com",
+        "healthyhomehealthcare24@gmail.com"
+    )
 }
 
 data class ServiceCatalogItem(
@@ -195,6 +199,10 @@ object HealthcareCatalog {
         "OTHER_CERTIFICATES" to "Other Certificates / अन्य प्रमाणपत्र"
     )
 
+    val countries = listOf(
+        "India"
+    )
+
     val indianStates = listOf(
         "Jharkhand", "Bihar", "West Bengal", "Odisha", "Uttar Pradesh",
         "Chhattisgarh", "Madhya Pradesh", "Delhi", "Maharashtra", "Karnataka",
@@ -204,7 +212,94 @@ object HealthcareCatalog {
     val jharkhandDistricts = listOf(
         "Ranchi", "East Singhbhum (Jamshedpur)", "Dhanbad", "Bokaro", "Hazaribagh",
         "Deoghar", "Giridih", "Ramgarh", "Palamu", "Dumka", "Chaibasa", "Gumla",
-        "Khunti", "Lohardaga", "Koderma", "Chatra", "Simdega", "Latehar"
+        "Khunti", "Lohardaga", "Koderma", "Chatra", "Simdega", "Latehar", "Garhwa",
+        "Godda", "Jamtara", "Pakur", "Sahibganj", "Seraikela Kharsawan", "Other"
+    )
+
+    val stateDistrictsMap: Map<String, List<String>> = mapOf(
+        "Jharkhand" to jharkhandDistricts,
+        "Bihar" to listOf("Patna", "Gaya", "Muzaffarpur", "Bhagalpur", "Darbhanga", "Purnia", "Begusarai", "Nalanda", "Other"),
+        "West Bengal" to listOf("Kolkata", "Howrah", "Darjeeling", "Siliguri", "Durgapur", "Asansol", "Purulia", "Other"),
+        "Odisha" to listOf("Bhubaneswar (Khordha)", "Cuttack", "Rourkela (Sundargarh)", "Puri", "Sambalpur", "Other"),
+        "Uttar Pradesh" to listOf("Lucknow", "Varanasi", "Prayagraj", "Kanpur", "Noida", "Ghaziabad", "Agra", "Other"),
+        "Delhi" to listOf("New Delhi", "South Delhi", "North Delhi", "East Delhi", "West Delhi", "Central Delhi", "Other")
+    )
+
+    fun districtsForState(state: String): List<String> =
+        stateDistrictsMap[state] ?: listOf(state, "Other")
+
+    val jharkhandCities = listOf(
+        "Ranchi", "Jamshedpur", "Dhanbad", "Bokaro Steel City", "Hazaribagh",
+        "Deoghar", "Giridih", "Ramgarh", "Medininagar (Daltonganj)", "Phusro",
+        "Dumka", "Chaibasa", "Gumla", "Khunti", "Lohardaga", "Other"
+    )
+
+    fun citiesForState(state: String): List<String> = when (state) {
+        "Jharkhand" -> jharkhandCities
+        "Bihar" -> listOf("Patna", "Gaya", "Muzaffarpur", "Bhagalpur", "Darbhanga", "Purnia", "Other")
+        "West Bengal" -> listOf("Kolkata", "Howrah", "Siliguri", "Durgapur", "Asansol", "Other")
+        "Odisha" -> listOf("Bhubaneswar", "Cuttack", "Rourkela", "Puri", "Sambalpur", "Other")
+        "Uttar Pradesh" -> listOf("Lucknow", "Varanasi", "Prayagraj", "Kanpur", "Noida", "Agra", "Other")
+        "Delhi" -> listOf("New Delhi", "Dwarka", "Rohini", "Saket", "Other")
+        else -> listOf("Ranchi", "Other")
+    }
+
+    val workingAreas = listOf(
+        "Ranchi (All Areas)",
+        "Kanke Road, Ranchi",
+        "Lalpur & Morabadi, Ranchi",
+        "Bariatu & RIMS Area, Ranchi",
+        "Doranda & Hinoo, Ranchi",
+        "Harmu & Argora, Ranchi",
+        "Ratu Road & Piska More, Ranchi",
+        "Namkum & Kokar, Ranchi",
+        "Hatia & Dhurwa, Ranchi",
+        "Jamshedpur",
+        "Dhanbad",
+        "Bokaro",
+        "Hazaribagh",
+        "Other"
+    )
+
+    val experienceOptions = listOf(
+        "0 Years (Fresher)",
+        "1 Year",
+        "2 Years",
+        "3 Years",
+        "4 Years",
+        "5 Years",
+        "6 Years",
+        "7 Years",
+        "8 Years",
+        "9 Years",
+        "10 Years",
+        "12 Years",
+        "15 Years",
+        "20+ Years"
+    )
+
+    fun parseExperienceYears(label: String): Int =
+        label.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
+
+    val bookingDurationOptions = listOf(
+        "1 Day" to 1,
+        "3 Days" to 3,
+        "7 Days (1 Week)" to 7,
+        "15 Days (Fortnight)" to 15,
+        "30 Days (1 Month)" to 30,
+        "60 Days (2 Months)" to 60,
+        "90 Days (3 Months)" to 90,
+        "Custom Days" to -1
+    )
+
+    val supportSubjects = listOf(
+        "Booking Assistance",
+        "Nurse / Caregiver Concern",
+        "Payment & Billing Query",
+        "Medicine Delivery",
+        "Schedule Change Request",
+        "App / Technical Issue",
+        "Other"
     )
 
     fun rateForService(serviceName: String): Int =
@@ -353,6 +448,8 @@ data class CaregiverProfile(
     val verificationStatus: String = "PENDING",
     val adminRemarks: String = "",
     val availableForDuty: Boolean = false,
+    val dailySalaryRate: Long = 800L,
+    val suspended: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -388,6 +485,9 @@ data class ServiceBooking(
     val serviceName: String = "",
     val serviceAddress: String = "",
     val mapsLink: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val locationVerified: Boolean = false,
     val startDate: String = "",
     val preferredShift: String = "",
     val durationDays: Long = 1L,
@@ -397,6 +497,7 @@ data class ServiceBooking(
     val assignedNurseUid: String = "",
     val assignedNurseName: String = "",
     val assignedNurseCode: String = "",
+    val assignedNurseMobile: String = "",
     val adminNotes: String = "",
     val serviceAmount: Long = 0L,
     val additionalCharges: Long = 0L,
@@ -418,16 +519,121 @@ data class ServiceBooking(
 data class AttendanceRecord(
     @DocumentId val id: String = "",
     val nurseUid: String = "",
+    val nurseName: String = "",
     val bookingId: String = "",
     val bookingCode: String = "",
+    val patientUid: String = "",
     val patientName: String = "",
     val shiftDate: String = "",
     val checkInTime: String = "",
     val checkOutTime: String = "",
     val attendanceStatus: String = "CHECKED_IN",
+    val checkInLatitude: Double? = null,
+    val checkInLongitude: Double? = null,
+    val accuracyMeters: Double = 0.0,
+    val distanceMeters: Double = 0.0,
+    val checkInMode: String = "AUTO_GEOFENCE_30M",
+    val dayType: String = "FULL_DAY", // FULL_DAY, HALF_DAY, REJECTED
+    val adminVerified: Boolean = false,
     val notes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AttendanceCorrection(
+    @DocumentId val id: String = "",
+    val nurseUid: String = "",
+    val nurseName: String = "",
+    val bookingId: String = "",
+    val bookingCode: String = "",
+    val patientUid: String = "",
+    val patientName: String = "",
+    val shiftDate: String = "",
+    val reason: String = "",
+    val measuredDistanceMeters: Double = 0.0,
+    val gpsAccuracyMeters: Double = 0.0,
+    val nurseLatitude: Double? = null,
+    val nurseLongitude: Double? = null,
+    val status: String = "PENDING", // PENDING, APPROVED, REJECTED
+    val adminRemarks: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatConversation(
+    @DocumentId val id: String = "",
+    val participants: List<String> = emptyList(),
+    val conversationType: String = "PATIENT_ADMIN", // PATIENT_NURSE, PATIENT_ADMIN, NURSE_ADMIN
+    val bookingId: String = "",
+    val bookingCode: String = "",
+    val patientUid: String = "",
+    val patientName: String = "",
+    val nurseUid: String = "",
+    val nurseName: String = "",
+    val lastMessage: String = "",
+    val lastSenderUid: String = "",
+    val unreadCount: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatMessage(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val participants: List<String> = emptyList(),
+    val senderUid: String = "",
+    val senderRole: String = "PATIENT",
+    val senderName: String = "",
+    val text: String = "",
+    val readBy: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PayrollRecord(
+    @DocumentId val id: String = "",
+    val nurseUid: String = "",
+    val nurseCode: String = "",
+    val nurseName: String = "",
+    val periodMonth: String = "", // YYYY-MM
+    val dailyRate: Long = 800L,
+    val approvedFullDays: Long = 0L,
+    val approvedHalfDays: Long = 0L,
+    val overtimeAmount: Long = 0L,
+    val incentives: Long = 0L,
+    val allowances: Long = 0L,
+    val deductions: Long = 0L,
+    val netPayable: Long = 0L,
+    val paidAmount: Long = 0L,
+    val status: String = "DRAFT", // DRAFT, APPROVED, PARTIALLY_PAID, PAID
+    val adminNotes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SalaryPayment(
+    @DocumentId val id: String = "",
+    val payrollId: String = "",
+    val nurseUid: String = "",
+    val nurseCode: String = "",
+    val nurseName: String = "",
+    val periodMonth: String = "",
+    val amount: Long = 0L,
+    val paymentMethod: String = "UPI", // UPI, BANK_TRANSFER, CASH
+    val paymentDate: String = "",
+    val utrReference: String = "",
+    val recordedByAdminUid: String = "",
+    val remarks: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep
@@ -515,3 +721,54 @@ data class PendingDocumentDraft(
     val previewBase64: String,
     val uploadState: String = "READY" // READY, UPLOADING, UPLOADED, FAILED
 )
+
+/**
+ * Contact privacy policy:
+ * Patient and Nurse phone numbers remain private until Admin approves the booking
+ * and assigns a verified Nurse.
+ */
+fun ServiceBooking.canRevealContactPhone(): Boolean =
+    assignedNurseUid.isNotBlank() && status in setOf(
+        "CAREGIVER_ASSIGNED",
+        "CONFIRMED",
+        "IN_PROGRESS",
+        "COMPLETED"
+    )
+
+val PayrollRecord.outstandingBalance: Long
+    get() = (netPayable - paidAmount).coerceAtLeast(0L)
+
+object PayrollMath {
+    fun computeNetPayable(
+        dailyRate: Long,
+        fullDays: Long,
+        halfDays: Long,
+        overtimeAmount: Long = 0L,
+        incentives: Long = 0L,
+        allowances: Long = 0L,
+        deductions: Long = 0L
+    ): Long {
+        val base = (fullDays.coerceAtLeast(0L) * dailyRate.coerceAtLeast(0L)) +
+            (halfDays.coerceAtLeast(0L) * (dailyRate.coerceAtLeast(0L) / 2L))
+        return (base + overtimeAmount + incentives + allowances - deductions).coerceAtLeast(0L)
+    }
+
+    fun resolvePayrollStatus(
+        currentStatus: String,
+        netPayable: Long,
+        paidAmount: Long
+    ): String = when {
+        paidAmount <= 0L -> if (currentStatus == "APPROVED") "APPROVED" else "DRAFT"
+        netPayable > 0L && paidAmount >= netPayable -> "PAID"
+        else -> "PARTIALLY_PAID"
+    }
+}
+
+data class NurseMatchSuggestion(
+    val nurse: CaregiverProfile,
+    val matchScore: Int,
+    val activeAssignmentsCount: Int,
+    val reasons: List<String>
+)
+
+
