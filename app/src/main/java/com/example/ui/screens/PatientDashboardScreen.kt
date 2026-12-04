@@ -91,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.model.AppWallpaper
 import com.example.data.model.HealthcareCatalog
 import com.example.data.model.PatientProfile
 import com.example.data.model.PendingDocumentDraft
@@ -114,13 +115,16 @@ import com.example.ui.components.DirectUpiQuickPayCard
 import com.example.ui.components.DropdownField
 import com.example.ui.components.DropdownWithOtherField
 import com.example.ui.components.FullProfilePhotoDialog
+import com.example.ui.components.GreetingTimeHelper
 import com.example.ui.components.LanguageTogglePill
 import com.example.ui.components.LocationCaptureField
 import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.ProfilePhotoCropPreviewDialog
 import com.example.ui.components.ProfilePhotoUploadBanner
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SlidingWallpaperBackground
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.rememberCurrentHour24
 import com.example.ui.components.tabTransitionSpec
 import com.example.ui.viewmodel.HealthyHomeViewModel
 import java.text.SimpleDateFormat
@@ -151,6 +155,7 @@ fun PatientDashboardScreen(
     val complaints by viewModel.myComplaints.collectAsStateWithLifecycle()
     val companySettings by viewModel.companySettings.collectAsStateWithLifecycle()
     val photoUploadState by viewModel.profilePhotoUploadState.collectAsStateWithLifecycle()
+    val activeWallpapers by viewModel.activeWallpapers.collectAsStateWithLifecycle()
     val isBusy by viewModel.busy.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -290,6 +295,8 @@ fun PatientDashboardScreen(
                     bookings = bookings,
                     cachedBookingsCount = cachedBookings.size,
                     companySettings = companySettings,
+                    activeWallpapers = activeWallpapers,
+                    isBannerVisible = selectedTab == 0,
                     onBookService = { serviceName ->
                         preselectedService = serviceName
                         selectedTab = 1
@@ -826,6 +833,8 @@ private fun PatientHomeTab(
     bookings: List<ServiceBooking>,
     cachedBookingsCount: Int,
     companySettings: com.example.data.model.CompanySettings,
+    activeWallpapers: List<AppWallpaper>,
+    isBannerVisible: Boolean,
     onBookService: (String) -> Unit,
     onOpenBookings: () -> Unit,
     onOpenPayments: () -> Unit,
@@ -833,6 +842,13 @@ private fun PatientHomeTab(
     onOpenSupport: () -> Unit
 ) {
     val s = appStrings()
+    val currentHour = rememberCurrentHour24(isActive = isBannerVisible)
+    val greetingText = GreetingTimeHelper.formatGreeting(
+        hour24 = currentHour,
+        displayName = primaryPatient?.fullName.orEmpty(),
+        fallbackName = s.t("Patient", "मरीज"),
+        isHindi = s.isHi
+    )
     val activeBookings = bookings.filter { it.status !in setOf("COMPLETED", "CANCELLED", "REJECTED") }
 
     LazyColumn(
@@ -840,27 +856,17 @@ private fun PatientHomeTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Welcome Hero Card
+        // Welcome Hero Card (Existing foreground layout preserved; background slides Admin wallpapers R->L)
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.fillMaxWidth().height(176.dp)) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_hero_care),
-                        contentDescription = s.companyName,
-                        contentScale = ContentScale.Crop,
+                    SlidingWallpaperBackground(
+                        wallpapers = activeWallpapers,
+                        isVisible = isBannerVisible,
                         modifier = Modifier.fillMaxSize()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(0xE6074545), Color(0xAA0D6E6E), Color(0x330D6E6E))
-                                )
-                            )
                     )
                     Column(
                         modifier = Modifier.fillMaxSize().padding(18.dp),
@@ -880,14 +886,12 @@ private fun PatientHomeTab(
                             )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = s.t(
-                                        "Namaste, ${primaryPatient?.fullName ?: "Patient"}",
-                                        "नमस्ते, ${primaryPatient?.fullName ?: "मरीज"}"
-                                    ),
+                                    text = greetingText,
                                     style = MaterialTheme.typography.headlineSmall,
                                     color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("patient_greeting_text")
                                 )
                                 Text(
                                     text = s.tagline,

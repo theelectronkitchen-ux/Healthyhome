@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -46,6 +47,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -66,6 +68,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -81,12 +85,15 @@ import com.example.ui.components.Base64ImagePreviewDialog
 import com.example.ui.components.CompanyContactCard
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.FullProfilePhotoDialog
+import com.example.ui.components.GreetingTimeHelper
 import com.example.ui.components.LanguageTogglePill
 import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.ProfilePhotoCropPreviewDialog
 import com.example.ui.components.ProfilePhotoUploadBanner
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SlidingWallpaperBackground
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.rememberCurrentHour24
 import com.example.ui.components.tabTransitionSpec
 import com.example.ui.viewmodel.HealthyHomeViewModel
 import kotlinx.coroutines.launch
@@ -111,6 +118,7 @@ fun NurseDashboardScreen(
     val notifications by viewModel.myNotifications.collectAsStateWithLifecycle()
     val companySettings by viewModel.companySettings.collectAsStateWithLifecycle()
     val photoUploadState by viewModel.profilePhotoUploadState.collectAsStateWithLifecycle()
+    val activeWallpapers by viewModel.activeWallpapers.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showNotifs by remember { mutableStateOf(false) }
@@ -163,6 +171,19 @@ fun NurseDashboardScreen(
 
     val unreadNotifs = notifications.count { !it.readFlag }
     val verified = caregiver?.verificationStatus == "VERIFIED"
+    val nurseProfileCompletion = remember(caregiver, documents) {
+        val current = caregiver
+        if (current == null) 0.25f
+        else {
+            var score = 0.45f
+            if (current.profilePhotoUrl.isNotBlank()) score += 0.15f
+            if (current.councilRegNumber.isNotBlank()) score += 0.10f
+            if (documents.isNotEmpty()) score += 0.15f
+            if (current.verificationStatus == "VERIFIED") score += 0.15f
+            score.coerceAtMost(1f)
+        }
+    }
+    val currentHour = rememberCurrentHour24(isActive = selectedTab == 0)
 
     Scaffold(
         topBar = {
@@ -241,38 +262,108 @@ fun NurseDashboardScreen(
                     }
                 }
                 item {
+                    val nurseGreeting = GreetingTimeHelper.formatGreeting(
+                        hour24 = currentHour,
+                        displayName = profile?.fullName.orEmpty(),
+                        fallbackName = s.t("Caregiver", "केयरगिवर"),
+                        isHindi = s.isHi
+                    )
                     Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(22.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(modifier = Modifier.fillMaxWidth().height(176.dp)) {
+                            SlidingWallpaperBackground(
+                                wallpapers = activeWallpapers,
+                                isVisible = selectedTab == 0,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Column(
+                                modifier = Modifier.fillMaxSize().padding(18.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    ProfileAvatar(
+                                        photoUrl = profile?.profilePhotoUrl.orEmpty(),
+                                        name = profile?.fullName ?: "Caregiver",
+                                        isNurse = true,
+                                        size = 54.dp,
+                                        onClick = { showFullProfilePhoto = true },
+                                        modifier = Modifier.testTag("nurse_overview_avatar")
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = nurseGreeting,
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = Color.White,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.testTag("nurse_greeting_text")
+                                        )
+                                        Text(
+                                            text = s.tagline,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color(0xFFFFDBD3)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${s.t("Profile Completion", "प्रोफ़ाइल पूर्णता")}: ${(nurseProfileCompletion * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Color.White
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        LinearProgressIndicator(
+                                            progress = { nurseProfileCompletion },
+                                            color = Color(0xFFFFDBD3),
+                                            trackColor = Color.White.copy(alpha = 0.25f),
+                                            modifier = Modifier.fillMaxWidth(0.75f).height(6.dp).clip(RoundedCornerShape(50))
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { selectedTab = 1 },
+                                        shape = AppButtonShape,
+                                        modifier = Modifier.testTag("nurse_home_duties_button")
+                                    ) {
+                                        Text(s.navDuties)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Nurse Verification & Registration Status Card (preserved Nurse-specific info)
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                ProfileAvatar(
-                                    photoUrl = profile?.profilePhotoUrl.orEmpty(),
-                                    name = profile?.fullName ?: "Caregiver",
-                                    isNurse = true,
-                                    size = 60.dp,
-                                    onClick = { showFullProfilePhoto = true },
-                                    modifier = Modifier.testTag("nurse_overview_avatar")
+                                Text(
+                                    text = "${profile?.nurseCode ?: ""} • ${profile?.profession ?: ""}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = profile?.fullName ?: "Caregiver",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${profile?.nurseCode ?: ""} • ${profile?.profession ?: ""}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
                                 StatusBadge(profile?.verificationStatus ?: "PENDING")
                             }
                             if (!verified) {

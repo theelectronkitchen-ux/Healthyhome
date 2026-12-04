@@ -16,6 +16,9 @@ import com.example.data.model.WallpaperUploadState
 import com.example.data.model.effectiveAccountStatus
 import com.example.data.util.ProfilePictureStorageHelper
 import com.example.data.util.UpiPaymentHelper
+import com.example.ui.components.GreetingPeriod
+import com.example.ui.components.GreetingTimeHelper
+import com.example.ui.components.WallpaperRotationLogic
 import com.example.ui.components.calculateAgeFromIsoDate
 import com.example.ui.components.matchesMobileQuery
 import com.example.ui.components.normalizeMobileDigits
@@ -182,5 +185,86 @@ class ExampleUnitTest {
             ),
             ProfileAccountStatus.all
         )
+    }
+
+    @Test
+    fun dynamicTimeBasedGreetings_matchExactClockRangesForPatientAndNurse() {
+        // 5:00 AM to 11:59 AM -> Good Morning
+        assertEquals(GreetingPeriod.MORNING, GreetingTimeHelper.periodForHour(5))
+        assertEquals(GreetingPeriod.MORNING, GreetingTimeHelper.periodForHour(11))
+        assertEquals(
+            "Good Morning, Chetan Kumar!",
+            GreetingTimeHelper.formatGreeting(8, "Chetan Kumar", "Patient", isHindi = false)
+        )
+        assertEquals(
+            "Good Morning, Anita Devi!",
+            GreetingTimeHelper.formatGreeting(9, "Anita Devi", "Caregiver", isHindi = false)
+        )
+
+        // 12:00 PM to 4:59 PM -> Good Afternoon
+        assertEquals(GreetingPeriod.AFTERNOON, GreetingTimeHelper.periodForHour(12))
+        assertEquals(GreetingPeriod.AFTERNOON, GreetingTimeHelper.periodForHour(16))
+        assertEquals(
+            "Good Afternoon, Chetan Kumar!",
+            GreetingTimeHelper.formatGreeting(14, "Chetan Kumar", "Patient", isHindi = false)
+        )
+
+        // 5:00 PM to 4:59 AM -> Good Evening
+        assertEquals(GreetingPeriod.EVENING, GreetingTimeHelper.periodForHour(17))
+        assertEquals(GreetingPeriod.EVENING, GreetingTimeHelper.periodForHour(23))
+        assertEquals(GreetingPeriod.EVENING, GreetingTimeHelper.periodForHour(0))
+        assertEquals(GreetingPeriod.EVENING, GreetingTimeHelper.periodForHour(4))
+        assertEquals(
+            "Good Evening, Anita Devi!",
+            GreetingTimeHelper.formatGreeting(20, "Anita Devi", "Caregiver", isHindi = false)
+        )
+        assertEquals(
+            "Good Evening, Patient!",
+            GreetingTimeHelper.formatGreeting(2, "   ", "Patient", isHindi = false)
+        )
+        assertEquals(
+            "सुप्रभात, चेतन कुमार!",
+            GreetingTimeHelper.formatGreeting(7, "चेतन कुमार", "मरीज", isHindi = true)
+        )
+    }
+
+    @Test
+    fun wallpaperRotationLogic_handlesFiveActiveDeactivationSingleStaticAndEmptyFallback() {
+        assertEquals(5_000L, WallpaperRotationLogic.DEFAULT_INTERVAL_MS)
+        assertEquals(700, WallpaperRotationLogic.DEFAULT_SLIDE_DURATION_MS)
+
+        val fiveActive = listOf(
+            AppWallpaper(id = "w5", imageUrl = "https://cdn/5.jpg", sortOrder = 4, active = true),
+            AppWallpaper(id = "w1", imageUrl = "https://cdn/1.jpg", sortOrder = 0, active = true),
+            AppWallpaper(id = "w3", imageUrl = "https://cdn/3.jpg", sortOrder = 2, active = true),
+            AppWallpaper(id = "w2", imageUrl = "https://cdn/2.jpg", sortOrder = 1, active = true),
+            AppWallpaper(id = "w4", imageUrl = "https://cdn/4.jpg", sortOrder = 3, active = true)
+        )
+        val filteredFive = WallpaperRotationLogic.filterActiveWallpapers(fiveActive)
+        assertEquals(listOf("w1", "w2", "w3", "w4", "w5"), filteredFive.map { it.id })
+        assertTrue(WallpaperRotationLogic.shouldAnimate(filteredFive.size))
+
+        // Infinite loop wrap-around 0 -> 1 -> 2 -> 3 -> 4 -> 0
+        assertEquals(1, WallpaperRotationLogic.nextIndex(0, 5))
+        assertEquals(4, WallpaperRotationLogic.nextIndex(3, 5))
+        assertEquals(0, WallpaperRotationLogic.nextIndex(4, 5))
+
+        // Deactivating one wallpaper removes it from rotation
+        val withOneDeactivated = fiveActive.map { if (it.id == "w3") it.copy(active = false) else it }
+        val filteredFour = WallpaperRotationLogic.filterActiveWallpapers(withOneDeactivated)
+        assertEquals(listOf("w1", "w2", "w4", "w5"), filteredFour.map { it.id })
+
+        // Failed URL is skipped gracefully
+        val withFailed = WallpaperRotationLogic.filterActiveWallpapers(fiveActive, failedUrls = setOf("https://cdn/2.jpg"))
+        assertEquals(listOf("w1", "w3", "w4", "w5"), withFailed.map { it.id })
+
+        // Single active wallpaper -> static display without sliding
+        assertFalse(WallpaperRotationLogic.shouldAnimate(1))
+        assertEquals(0, WallpaperRotationLogic.nextIndex(0, 1))
+
+        // No active wallpapers -> default fallback banner without animation
+        val noneActive = fiveActive.map { it.copy(active = false) }
+        assertTrue(WallpaperRotationLogic.filterActiveWallpapers(noneActive).isEmpty())
+        assertFalse(WallpaperRotationLogic.shouldAnimate(0))
     }
 }

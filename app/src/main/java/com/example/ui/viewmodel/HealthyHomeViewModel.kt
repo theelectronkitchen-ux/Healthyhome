@@ -158,6 +158,11 @@ class HealthyHomeViewModel(
         (if (isAdminUser) repository.observeAllWallpapers(currentUserId) else flowOf(emptyList()))
             .toSafeList("wallpapers")
 
+    // Active Admin-managed wallpapers available to all signed-in roles (Patient, Nurse, Admin)
+    val activeWallpapers: StateFlow<List<AppWallpaper>> =
+        repository.observeActiveWallpapers(currentUserId)
+            .toSafeList("active_wallpapers")
+
     fun clearToast() {
         _toastMessage.value = null
     }

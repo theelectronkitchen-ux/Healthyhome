@@ -1748,6 +1748,25 @@ class HealthcareRepository(
             }
             .logFirestoreErrors(OperationType.LIST, "wallpapers", adminUid)
 
+    /**
+     * Real-time stream of active Admin-managed wallpapers for Patient and Nurse dashboards.
+     * Filters active == true in the Firestore query to satisfy zero-trust security rules
+     * and sorts in-memory by sortOrder without requiring a composite index.
+     */
+    fun observeActiveWallpapers(uid: String): Flow<List<AppWallpaper>> =
+        db.collection("wallpapers")
+            .whereEqualTo("active", true)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(AppWallpaper::class.java, estimate)
+                    .filter { it.active && it.imageUrl.isNotBlank() }
+                    .sortedWith(
+                        compareBy<AppWallpaper> { it.sortOrder }
+                            .thenBy { it.createdAt?.seconds ?: 0L }
+                    )
+            }
+            .logFirestoreErrors(OperationType.LIST, "wallpapers", uid)
+
     suspend fun adminCreateWallpaper(
         asset: UploadedWallpaperAsset,
         title: String,
