@@ -63,8 +63,10 @@ import com.example.data.model.CompanyDefaults
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
 import com.example.ui.components.AppLargeButtonShape
+import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.LanguageTogglePill
+import com.example.ui.theme.HealthyHomeThemeTokens
 
 @Composable
 fun AuthRoleScreen(
@@ -121,17 +123,12 @@ fun AuthRoleScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+                val extColors = HealthyHomeThemeTokens.colors
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0xAA063D3D),
-                                    Color(0xCC0D6E6E),
-                                    Color(0xF2084242)
-                                )
-                            )
+                            Brush.verticalGradient(colors = extColors.authHeroOverlay)
                         )
                 )
 
@@ -168,13 +165,10 @@ fun AuthRoleScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_app_icon_fg),
-                            contentDescription = "Healthy Home Healthcare Logo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(62.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                        BrandLogoBadge(
+                            size = 68.dp,
+                            showBorder = false,
+                            modifier = Modifier.testTag("auth_brand_logo")
                         )
                         Column {
                             Text(
@@ -186,7 +180,7 @@ fun AuthRoleScreen(
                             Text(
                                 text = s.tagline,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFFFFDBD3),
+                                color = extColors.heroTaglineAccent,
                                 fontWeight = FontWeight.Medium
                             )
                         }

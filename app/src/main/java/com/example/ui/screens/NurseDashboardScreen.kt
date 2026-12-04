@@ -81,7 +81,9 @@ import com.example.data.util.DeviceMediaHelper
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
 import com.example.ui.components.AppButtonShape
+import com.example.ui.components.AppearanceSettingsCard
 import com.example.ui.components.Base64ImagePreviewDialog
+import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.CompanyContactCard
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.FullProfilePhotoDialog
@@ -95,6 +97,7 @@ import com.example.ui.components.SlidingWallpaperBackground
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.rememberCurrentHour24
 import com.example.ui.components.tabTransitionSpec
+import com.example.ui.theme.HealthyHomeThemeTokens
 import com.example.ui.viewmodel.HealthyHomeViewModel
 import kotlinx.coroutines.launch
 
@@ -189,10 +192,16 @@ fun NurseDashboardScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(s.t("Nurse Portal", "नर्स पोर्टल"), style = MaterialTheme.typography.titleMedium)
-                        caregiver?.let {
-                            Text("${it.nurseCode} • ${it.profession}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        BrandLogoBadge(size = 34.dp)
+                        Column {
+                            Text(s.t("Nurse Portal", "नर्स पोर्टल"), style = MaterialTheme.typography.titleMedium)
+                            caregiver?.let {
+                                Text("${it.nurseCode} • ${it.profession}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
                         }
                     }
                 },
@@ -309,7 +318,7 @@ fun NurseDashboardScreen(
                                         Text(
                                             text = s.tagline,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = Color(0xFFFFDBD3)
+                                            color = HealthyHomeThemeTokens.colors.heroTaglineAccent
                                         )
                                     }
                                 }
@@ -327,7 +336,7 @@ fun NurseDashboardScreen(
                                         Spacer(Modifier.height(4.dp))
                                         LinearProgressIndicator(
                                             progress = { nurseProfileCompletion },
-                                            color = Color(0xFFFFDBD3),
+                                            color = HealthyHomeThemeTokens.colors.heroProgressAccent,
                                             trackColor = Color.White.copy(alpha = 0.25f),
                                             modifier = Modifier.fillMaxWidth(0.75f).height(6.dp).clip(RoundedCornerShape(50))
                                         )
@@ -680,6 +689,9 @@ fun NurseDashboardScreen(
                             }
                         }
                     }
+                }
+                item {
+                    AppearanceSettingsCard()
                 }
                 item {
                     OutlinedButton(

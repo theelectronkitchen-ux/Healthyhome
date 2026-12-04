@@ -67,6 +67,7 @@ import com.example.ui.components.DropdownField
 import com.example.ui.components.DropdownWithOtherField
 import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.StatusBadge
+import com.example.ui.theme.HealthyHomeThemeTokens
 
 data class AdminMessageTarget(
     val name: String,
@@ -173,7 +174,7 @@ fun AdminProfileActionDialog(
                         else s.t("Suspend Account", "खाता निलंबित करें (Suspend)"),
                         subtitle = if (isSuspended) s.t("Restore normal app access for this user", "उपयोगकर्ता की ऐप पहुँच बहाल करें")
                         else s.t("Block restricted app access until reactivated", "पुनः सक्रिय करने तक ऐप पहुँच रोकें"),
-                        tint = if (isSuspended) MaterialTheme.colorScheme.primary else Color(0xFFB45309),
+                        tint = if (isSuspended) MaterialTheme.colorScheme.primary else HealthyHomeThemeTokens.colors.warningAccent,
                         onClick = onToggleSuspend,
                         testTag = "admin_action_toggle_suspend"
                     )

@@ -88,21 +88,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SettingsBrightness
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
+import com.example.R
 import com.example.data.model.CompanySettings
 import com.example.data.model.PendingDocumentDraft
 import com.example.data.util.DeviceMediaHelper
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
-import com.example.ui.theme.StatusActiveBg
-import com.example.ui.theme.StatusActiveFg
-import com.example.ui.theme.StatusPendingBg
-import com.example.ui.theme.StatusPendingFg
-import com.example.ui.theme.StatusRejectedBg
-import com.example.ui.theme.StatusRejectedFg
-import com.example.ui.theme.StatusReviewBg
-import com.example.ui.theme.StatusReviewFg
-import com.example.ui.theme.StatusVerifiedBg
-import com.example.ui.theme.StatusVerifiedFg
+import com.example.ui.theme.HealthyHomeThemeTokens
+import com.example.ui.theme.LocalThemeController
+import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.launch
 
 @Composable
@@ -146,17 +146,18 @@ fun StatusBadge(
     modifier: Modifier = Modifier
 ) {
     val s = appStrings()
+    val ext = HealthyHomeThemeTokens.colors
     val (bg, fg) = when (status) {
         "VERIFIED", "PAID", "COMPLETED", "APPROVED", "REGISTERED", "RESOLVED", "CHECKED_OUT", "ACTIVE" ->
-            StatusVerifiedBg to StatusVerifiedFg
+            ext.statusVerifiedBg to ext.statusVerifiedFg
         "PENDING", "PENDING_VERIFICATION", "UNPAID", "OPEN", "ARCHIVED" ->
-            StatusPendingBg to StatusPendingFg
+            ext.statusPendingBg to ext.statusPendingFg
         "ADMIN_REVIEW", "UNDER_REVIEW", "CAREGIVER_ASSIGNED", "CONFIRMED", "PARTIALLY_PAID", "RESCHEDULED" ->
-            StatusReviewBg to StatusReviewFg
+            ext.statusReviewBg to ext.statusReviewFg
         "IN_PROGRESS", "DISPATCHED", "CHECKED_IN" ->
-            StatusActiveBg to StatusActiveFg
+            ext.statusActiveBg to ext.statusActiveFg
         "REJECTED", "CANCELLED", "REFUNDED", "SUSPENDED", "DELETED" ->
-            StatusRejectedBg to StatusRejectedFg
+            ext.statusRejectedBg to ext.statusRejectedFg
         else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -172,6 +173,181 @@ fun StatusBadge(
             color = fg,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
+    }
+}
+
+/**
+ * Displays the official Healthy Home Healthcare brand logo preserving original
+ * proportions, colors, symbol, typography, and tagline without distortion or cropping.
+ */
+@Composable
+fun BrandLogoBadge(
+    size: Dp,
+    modifier: Modifier = Modifier,
+    showBorder: Boolean = true
+) {
+    val cornerRadius = (size * 0.22f).coerceAtLeast(8.dp)
+    Surface(
+        shape = RoundedCornerShape(cornerRadius),
+        color = Color.White,
+        border = if (showBorder) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        } else null,
+        tonalElevation = 0.dp,
+        shadowElevation = 1.dp,
+        modifier = modifier.size(size)
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.img_brand_logo),
+            contentDescription = "Healthy Home Healthcare Official Logo",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding((size * 0.03f).coerceAtLeast(1.dp))
+        )
+    }
+}
+
+/**
+ * Reusable Appearance Preference card supporting Light Mode, Dark Mode,
+ * and System Default with immediate reactive switching and local DataStore persistence.
+ */
+@Composable
+fun AppearanceSettingsCard(
+    modifier: Modifier = Modifier
+) {
+    val s = appStrings()
+    val themeController = LocalThemeController.current
+    val activeMode = themeController.currentMode
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("appearance_settings_card"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Palette,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = s.t("Appearance", "थीम और दिखावट"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = s.t(
+                            "Switch between Light, Dark, or System Default",
+                            "लाइट, डार्क या सिस्टम डिफ़ॉल्ट मोड चुनें"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val options = listOf(
+                    Triple(
+                        ThemeMode.LIGHT,
+                        Icons.Default.LightMode,
+                        s.t("Light", "लाइट") to "theme_mode_light"
+                    ),
+                    Triple(
+                        ThemeMode.DARK,
+                        Icons.Default.DarkMode,
+                        s.t("Dark", "डार्क") to "theme_mode_dark"
+                    ),
+                    Triple(
+                        ThemeMode.SYSTEM,
+                        Icons.Default.SettingsBrightness,
+                        s.t("System", "सिस्टम") to "theme_mode_system"
+                    )
+                )
+
+                options.forEach { (mode, icon, labelAndTag) ->
+                    val (label, tag) = labelAndTag
+                    val selected = activeMode == mode
+                    Surface(
+                        onClick = { themeController.onSelectMode(mode) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        },
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag(tag)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1145,11 +1321,25 @@ fun CompanyContactCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = settings.companyName,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                BrandLogoBadge(size = 44.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = settings.companyName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = settings.tagline.ifBlank { s.tagline },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
             Text(
                 text = "${s.hqLabel}: ${settings.address}",
                 style = MaterialTheme.typography.bodySmall,

@@ -106,7 +106,9 @@ import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
 import com.example.ui.components.AppButtonShape
 import com.example.ui.components.AppLargeButtonShape
+import com.example.ui.components.AppearanceSettingsCard
 import com.example.ui.components.BookingWorkflowStepper
+import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.CompanyContactCard
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.DatePickerDropdownField
@@ -126,6 +128,7 @@ import com.example.ui.components.SlidingWallpaperBackground
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.rememberCurrentHour24
 import com.example.ui.components.tabTransitionSpec
+import com.example.ui.theme.HealthyHomeThemeTokens
 import com.example.ui.viewmodel.HealthyHomeViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -208,14 +211,20 @@ fun PatientDashboardScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(s.companyName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (primaryPatient != null) {
-                            Text(
-                                text = "${primaryPatient.patientCode} • ${primaryPatient.city}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        BrandLogoBadge(size = 34.dp)
+                        Column {
+                            Text(s.companyName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (primaryPatient != null) {
+                                Text(
+                                    text = "${primaryPatient.patientCode} • ${primaryPatient.city}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 },
@@ -630,7 +639,7 @@ fun PatientDashboardScreen(
                                 Icon(
                                     Icons.Default.Star,
                                     contentDescription = "$star stars",
-                                    tint = if (star <= rating) Color(0xFFF59E0B) else MaterialTheme.colorScheme.outlineVariant
+                                    tint = if (star <= rating) HealthyHomeThemeTokens.colors.starAmber else MaterialTheme.colorScheme.outlineVariant
                                 )
                             }
                         }
@@ -896,7 +905,7 @@ private fun PatientHomeTab(
                                 Text(
                                     text = s.tagline,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFFFFDBD3)
+                                    color = HealthyHomeThemeTokens.colors.heroTaglineAccent
                                 )
                             }
                         }
@@ -914,7 +923,7 @@ private fun PatientHomeTab(
                                 Spacer(Modifier.height(4.dp))
                                 LinearProgressIndicator(
                                     progress = { profileCompletion },
-                                    color = Color(0xFFFFDBD3),
+                                    color = HealthyHomeThemeTokens.colors.heroProgressAccent,
                                     trackColor = Color.White.copy(alpha = 0.25f),
                                     modifier = Modifier.fillMaxWidth(0.75f).height(6.dp).clip(RoundedCornerShape(50))
                                 )
@@ -1599,8 +1608,24 @@ private fun PatientPaymentsAndMedicineTab(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${bk.bookingCode} • ${bk.serviceName}", style = MaterialTheme.typography.titleSmall)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                BrandLogoBadge(size = 26.dp)
+                                Text(
+                                    text = "${bk.bookingCode} • ${bk.serviceName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             StatusBadge(bk.paymentStatus)
                         }
                         Text(
@@ -1875,6 +1900,10 @@ private fun PatientProfileTab(
                     }
                 }
             }
+        }
+
+        item {
+            AppearanceSettingsCard()
         }
 
         item {

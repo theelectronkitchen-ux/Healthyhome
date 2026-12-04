@@ -5,13 +5,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,6 +52,7 @@ import com.example.data.repository.HealthcareRepository
 import com.example.i18n.AppLanguage
 import com.example.i18n.BilingualStrings
 import com.example.i18n.LocalAppStrings
+import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.SuspendedAccountScreen
 import com.example.ui.components.screenTransitionSpec
@@ -54,6 +63,9 @@ import com.example.ui.screens.NurseRegistrationScreen
 import com.example.ui.screens.PatientDashboardScreen
 import com.example.ui.screens.PatientRegistrationScreen
 import com.example.ui.theme.HealthyHomeTheme
+import com.example.ui.theme.LocalThemeController
+import com.example.ui.theme.ThemeController
+import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.HealthyHomeViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -92,6 +104,7 @@ fun HealthyHomeAppRoot() {
 
     val language by prefs.languageFlow.collectAsStateWithLifecycle(initialValue = AppLanguage.EN)
     val selectedRoleIntent by prefs.pendingRoleFlow.collectAsStateWithLifecycle(initialValue = "PATIENT")
+    val themeMode by prefs.themeModeFlow.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
     val authFlow = remember(firebaseReady) {
         if (firebaseReady) Firebase.auth.authStateFlow() else flowOf(null)
     }
@@ -105,8 +118,18 @@ fun HealthyHomeAppRoot() {
         scope.launch { prefs.setLanguage(next) }
     }
 
-    CompositionLocalProvider(LocalAppStrings provides BilingualStrings(language)) {
-        HealthyHomeTheme {
+    val themeController = remember(themeMode) {
+        ThemeController(
+            currentMode = themeMode,
+            onSelectMode = { mode -> scope.launch { prefs.setThemeMode(mode) } }
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalAppStrings provides BilingualStrings(language),
+        LocalThemeController provides themeController
+    ) {
+        HealthyHomeTheme(themeMode = themeMode) {
             AnimatedContent(
                 targetState = currentUser?.uid,
                 transitionSpec = { screenTransitionSpec() },
@@ -285,8 +308,24 @@ private fun AuthenticatedSessionHost(
 
                     AppWorkspaceRoute.LOADING -> {
                         ConfirmExitBackHandler()
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                BrandLogoBadge(size = 104.dp)
+                                Text(
+                                    text = "Healthy Home Healthcare",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            }
                         }
                     }
 

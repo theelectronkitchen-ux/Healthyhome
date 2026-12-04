@@ -22,6 +22,19 @@ import com.example.ui.components.WallpaperRotationLogic
 import com.example.ui.components.calculateAgeFromIsoDate
 import com.example.ui.components.matchesMobileQuery
 import com.example.ui.components.normalizeMobileDigits
+import com.example.ui.theme.BrandDarkBackground
+import com.example.ui.theme.BrandDarkBorder
+import com.example.ui.theme.BrandDarkSurface
+import com.example.ui.theme.BrandDarkTextPrimary
+import com.example.ui.theme.BrandDarkTextSecondary
+import com.example.ui.theme.BrandLightBackground
+import com.example.ui.theme.BrandLightSurface
+import com.example.ui.theme.BrandLightTextPrimary
+import com.example.ui.theme.BrandLightTextSecondary
+import com.example.ui.theme.BrandLogoRed
+import com.example.ui.theme.BrandMagentaPink
+import com.example.ui.theme.BrandRoyalBlue
+import com.example.ui.theme.ThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -266,5 +279,37 @@ class ExampleUnitTest {
         val noneActive = fiveActive.map { it.copy(active = false) }
         assertTrue(WallpaperRotationLogic.filterActiveWallpapers(noneActive).isEmpty())
         assertFalse(WallpaperRotationLogic.shouldAnimate(0))
+    }
+
+    @Test
+    fun themeModeAndOfficialBrandPalette_resolveCorrectly() {
+        // Persistence key round-trips & safe fallback to SYSTEM
+        assertEquals(ThemeMode.LIGHT, ThemeMode.fromKey("LIGHT"))
+        assertEquals(ThemeMode.DARK, ThemeMode.fromKey("dark"))
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.fromKey("SYSTEM"))
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.fromKey(null))
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.fromKey("invalid"))
+
+        // Effective dark-mode resolution across Light / Dark / System Default
+        assertFalse(ThemeMode.resolveDarkTheme(ThemeMode.LIGHT, systemInDarkTheme = true))
+        assertFalse(ThemeMode.resolveDarkTheme(ThemeMode.LIGHT, systemInDarkTheme = false))
+        assertTrue(ThemeMode.resolveDarkTheme(ThemeMode.DARK, systemInDarkTheme = false))
+        assertTrue(ThemeMode.resolveDarkTheme(ThemeMode.DARK, systemInDarkTheme = true))
+        assertFalse(ThemeMode.resolveDarkTheme(ThemeMode.SYSTEM, systemInDarkTheme = false))
+        assertTrue(ThemeMode.resolveDarkTheme(ThemeMode.SYSTEM, systemInDarkTheme = true))
+
+        // Official Healthy Home Healthcare brand hex tokens
+        assertEquals(0xFF0876C9.toInt(), BrandRoyalBlue.value.shr(32).toInt())
+        assertEquals(0xFFE60073.toInt(), BrandMagentaPink.value.shr(32).toInt())
+        assertEquals(0xFFE92318.toInt(), BrandLogoRed.value.shr(32).toInt())
+        assertEquals(0xFFF5F8FC.toInt(), BrandLightBackground.value.shr(32).toInt())
+        assertEquals(0xFFFFFFFF.toInt(), BrandLightSurface.value.shr(32).toInt())
+        assertEquals(0xFF172B43.toInt(), BrandLightTextPrimary.value.shr(32).toInt())
+        assertEquals(0xFF718096.toInt(), BrandLightTextSecondary.value.shr(32).toInt())
+        assertEquals(0xFF101722.toInt(), BrandDarkBackground.value.shr(32).toInt())
+        assertEquals(0xFF1C2938.toInt(), BrandDarkSurface.value.shr(32).toInt())
+        assertEquals(0xFFF4F7FC.toInt(), BrandDarkTextPrimary.value.shr(32).toInt())
+        assertEquals(0xFFAAB8C8.toInt(), BrandDarkTextSecondary.value.shr(32).toInt())
+        assertEquals(0xFF344457.toInt(), BrandDarkBorder.value.shr(32).toInt())
     }
 }

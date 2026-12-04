@@ -86,7 +86,9 @@ import com.example.i18n.appStrings
 import com.example.ui.components.AppButtonShape
 import com.example.ui.components.AppCardShape
 import com.example.ui.components.AppFieldShape
+import com.example.ui.components.AppearanceSettingsCard
 import com.example.ui.components.Base64ImagePreviewDialog
+import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.DropdownField
 import com.example.ui.components.FullProfilePhotoDialog
@@ -215,9 +217,15 @@ fun AdminDashboardScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(s.adminPortal, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(s.companyName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        BrandLogoBadge(size = 34.dp)
+                        Column {
+                            Text(s.adminPortal, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(s.companyName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 },
                 actions = {
@@ -1219,6 +1227,9 @@ fun AdminDashboardScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        item {
+                            AppearanceSettingsCard()
+                        }
                         item {
                             SectionHeader(
                                 Icons.Default.Settings,

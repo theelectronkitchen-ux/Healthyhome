@@ -36,6 +36,7 @@ import coil.request.ErrorResult
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.AppWallpaper
+import com.example.ui.theme.HealthyHomeThemeTokens
 import java.util.Calendar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -349,16 +350,17 @@ fun SlidingWallpaperBackground(
             }
         }
 
-        // Fixed dark transparent overlay preserving crisp foreground readability over every wallpaper
+        // Fixed brand-aligned Royal Blue transparent overlay preserving crisp foreground readability over every wallpaper
+        val extColors = HealthyHomeThemeTokens.colors
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.horizontalGradient(
                         if (activeWallpapers.isNotEmpty()) {
-                            listOf(Color(0xE6074545), Color(0xB80A5A5A), Color(0x66062E2E))
+                            extColors.heroWallpaperOverlay
                         } else {
-                            listOf(Color(0xE6074545), Color(0xAA0D6E6E), Color(0x330D6E6E))
+                            extColors.heroFallbackOverlay
                         }
                     )
                 )
