@@ -280,7 +280,7 @@ fun NurseDashboardScreen(
                             }
                             if (!profile?.adminRemarks.isNullOrBlank()) {
                                 Text(
-                                    text = "${s.t("Admin Remarks", "एडमिन टिप्पणी")}: ${profile?.adminRemarks}",
+                                    text = "${s.t("Admin Remarks", "एडमिन टिप्पणी")}: ${profile.adminRemarks}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.tertiary
                                 )

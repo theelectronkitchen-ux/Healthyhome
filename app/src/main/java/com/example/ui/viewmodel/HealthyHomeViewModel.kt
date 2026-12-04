@@ -28,6 +28,7 @@ import com.example.data.remote.UiState
 import com.example.data.remote.unwrapFirestoreError
 import com.example.data.repository.HealthcareRepository
 import com.example.data.util.ProfilePictureStorageHelper
+import com.example.data.util.UploadedProfilePhotoAsset
 import com.example.data.util.WallpaperStorageHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -209,7 +210,7 @@ class HealthyHomeViewModel(
                     progress = 0.08f,
                     statusLabel = "Uploading profile picture..."
                 )
-                val uploadRes = ProfilePictureStorageHelper.uploadProfilePicture(
+                val uploadRes: Result<UploadedProfilePhotoAsset> = ProfilePictureStorageHelper.uploadProfilePicture(
                     role = "PATIENT",
                     uid = currentUserId,
                     draft = profilePhotoDraft
@@ -220,10 +221,10 @@ class HealthyHomeViewModel(
                         statusLabel = "Uploading profile picture (${(fraction * 100).toInt()}%)..."
                     )
                 }
-                uploadRes.onSuccess { asset ->
+                uploadRes.onSuccess { asset: UploadedProfilePhotoAsset ->
                     uploadedPhotoUrl = asset.photoUrl
                     uploadedStoragePath = asset.storagePath
-                }.onFailure { err ->
+                }.onFailure { err: Throwable ->
                     photoWarning = err.localizedMessage ?: "Profile photo upload skipped"
                 }
                 _profilePhotoUploadState.value = ProfilePhotoUploadState()
@@ -326,7 +327,7 @@ class HealthyHomeViewModel(
                     progress = 0.08f,
                     statusLabel = "Uploading profile picture..."
                 )
-                val uploadRes = ProfilePictureStorageHelper.uploadProfilePicture(
+                val uploadRes: Result<UploadedProfilePhotoAsset> = ProfilePictureStorageHelper.uploadProfilePicture(
                     role = "NURSE",
                     uid = currentUserId,
                     draft = profilePhotoDraft
@@ -337,10 +338,10 @@ class HealthyHomeViewModel(
                         statusLabel = "Uploading profile picture (${(fraction * 100).toInt()}%)..."
                     )
                 }
-                uploadRes.onSuccess { asset ->
+                uploadRes.onSuccess { asset: UploadedProfilePhotoAsset ->
                     uploadedPhotoUrl = asset.photoUrl
                     uploadedStoragePath = asset.storagePath
-                }.onFailure { err ->
+                }.onFailure { err: Throwable ->
                     photoWarning = err.localizedMessage ?: "Profile photo upload skipped"
                 }
                 _profilePhotoUploadState.value = ProfilePhotoUploadState()
@@ -383,7 +384,7 @@ class HealthyHomeViewModel(
                 progress = 0.08f,
                 statusLabel = "Uploading profile picture..."
             )
-            val storageRes = ProfilePictureStorageHelper.uploadProfilePicture(
+            val storageRes: Result<UploadedProfilePhotoAsset> = ProfilePictureStorageHelper.uploadProfilePicture(
                 role = "PATIENT",
                 uid = currentUserId,
                 draft = draft
@@ -394,15 +395,15 @@ class HealthyHomeViewModel(
                     statusLabel = "Uploading profile picture (${(fraction * 100).toInt()}%)..."
                 )
             }
-            storageRes.onSuccess { asset ->
+            storageRes.onSuccess { asset: UploadedProfilePhotoAsset ->
                 val saveRes = repository.updatePatientProfilePhoto(patient, asset.photoUrl, asset.storagePath)
                 saveRes.onSuccess {
                     _toastMessage.value = "Profile picture updated successfully."
-                }.onFailure { err ->
+                }.onFailure { err: Throwable ->
                     ProfilePictureStorageHelper.deleteProfilePicture(asset.storagePath)
                     _toastMessage.value = err.localizedMessage ?: "Failed to save profile picture."
                 }
-            }.onFailure { err ->
+            }.onFailure { err: Throwable ->
                 _toastMessage.value = err.localizedMessage ?: "Failed to upload profile picture."
             }
             _profilePhotoUploadState.value = ProfilePhotoUploadState()
@@ -422,7 +423,7 @@ class HealthyHomeViewModel(
                 progress = 0.08f,
                 statusLabel = "Uploading profile picture..."
             )
-            val storageRes = ProfilePictureStorageHelper.uploadProfilePicture(
+            val storageRes: Result<UploadedProfilePhotoAsset> = ProfilePictureStorageHelper.uploadProfilePicture(
                 role = "NURSE",
                 uid = currentUserId,
                 draft = draft
@@ -433,15 +434,15 @@ class HealthyHomeViewModel(
                     statusLabel = "Uploading profile picture (${(fraction * 100).toInt()}%)..."
                 )
             }
-            storageRes.onSuccess { asset ->
+            storageRes.onSuccess { asset: UploadedProfilePhotoAsset ->
                 val saveRes = repository.updateCaregiverProfilePhoto(nurse, asset.photoUrl, asset.storagePath)
                 saveRes.onSuccess {
                     _toastMessage.value = "Profile picture updated successfully."
-                }.onFailure { err ->
+                }.onFailure { err: Throwable ->
                     ProfilePictureStorageHelper.deleteProfilePicture(asset.storagePath)
                     _toastMessage.value = err.localizedMessage ?: "Failed to save profile picture."
                 }
-            }.onFailure { err ->
+            }.onFailure { err: Throwable ->
                 _toastMessage.value = err.localizedMessage ?: "Failed to upload profile picture."
             }
             _profilePhotoUploadState.value = ProfilePhotoUploadState()
