@@ -35,6 +35,32 @@ service firebase.storage {
       allow write: if isSignedIn() && request.auth.uid == userId && isValidDocumentUpload();
     }
 
+    function isValidWallpaperUpload() {
+      return request.resource.size > 0 &&
+             request.resource.size <= 10 * 1024 * 1024 &&
+             request.resource.contentType.matches('image/.*');
+    }
+
+    match /wallpapers/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isValidWallpaperUpload();
+      allow delete: if isAdmin();
+    }
+
+    function isValidProfilePhotoUpload() {
+      return request.resource.size > 0 &&
+             request.resource.size <= 5 * 1024 * 1024 &&
+             (request.resource.contentType == 'image/jpeg' ||
+              request.resource.contentType == 'image/jpg' ||
+              request.resource.contentType == 'image/png');
+    }
+
+    match /profile_pictures/{role}/{userId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create, update: if isSignedIn() && request.auth.uid == userId && (role == 'patient' || role == 'nurse') && isValidProfilePhotoUpload();
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
     match /salary_proofs/{nurseUid}/{fileName} {
       allow read: if isSignedIn() && (request.auth.uid == nurseUid || isAdmin());
       allow write: if isAdmin() && isValidDocumentUpload();

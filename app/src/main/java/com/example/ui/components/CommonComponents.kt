@@ -147,15 +147,15 @@ fun StatusBadge(
 ) {
     val s = appStrings()
     val (bg, fg) = when (status) {
-        "VERIFIED", "PAID", "COMPLETED", "APPROVED", "REGISTERED", "RESOLVED", "CHECKED_OUT" ->
+        "VERIFIED", "PAID", "COMPLETED", "APPROVED", "REGISTERED", "RESOLVED", "CHECKED_OUT", "ACTIVE" ->
             StatusVerifiedBg to StatusVerifiedFg
-        "PENDING", "PENDING_VERIFICATION", "UNPAID", "OPEN" ->
+        "PENDING", "PENDING_VERIFICATION", "UNPAID", "OPEN", "ARCHIVED" ->
             StatusPendingBg to StatusPendingFg
         "ADMIN_REVIEW", "UNDER_REVIEW", "CAREGIVER_ASSIGNED", "CONFIRMED", "PARTIALLY_PAID", "RESCHEDULED" ->
             StatusReviewBg to StatusReviewFg
         "IN_PROGRESS", "DISPATCHED", "CHECKED_IN" ->
             StatusActiveBg to StatusActiveFg
-        "REJECTED", "CANCELLED", "REFUNDED" ->
+        "REJECTED", "CANCELLED", "REFUNDED", "SUSPENDED", "DELETED" ->
             StatusRejectedBg to StatusRejectedFg
         else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }

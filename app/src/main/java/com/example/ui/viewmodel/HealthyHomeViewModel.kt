@@ -1,10 +1,13 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.CachedBookingEntity
 import com.example.data.model.AppNotification
+import com.example.data.model.AppWallpaper
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AuditLog
 import com.example.data.model.CaregiverProfile
@@ -12,13 +15,20 @@ import com.example.data.model.CompanySettings
 import com.example.data.model.MedicineOrder
 import com.example.data.model.PatientProfile
 import com.example.data.model.PendingDocumentDraft
+import com.example.data.model.PendingProfilePhotoDraft
+import com.example.data.model.ProfileAccountStatus
+import com.example.data.model.ProfilePhotoUploadState
 import com.example.data.model.ServiceBooking
 import com.example.data.model.SupportComplaint
 import com.example.data.model.UserDocument
 import com.example.data.model.UserProfile
+import com.example.data.model.WallpaperConstraints
+import com.example.data.model.WallpaperUploadState
 import com.example.data.remote.UiState
 import com.example.data.remote.unwrapFirestoreError
 import com.example.data.repository.HealthcareRepository
+import com.example.data.util.ProfilePictureStorageHelper
+import com.example.data.util.WallpaperStorageHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +51,12 @@ class HealthyHomeViewModel(
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _wallpaperUploadState = MutableStateFlow(WallpaperUploadState())
+    val wallpaperUploadState: StateFlow<WallpaperUploadState> = _wallpaperUploadState.asStateFlow()
+
+    private val _profilePhotoUploadState = MutableStateFlow(ProfilePhotoUploadState())
+    val profilePhotoUploadState: StateFlow<ProfilePhotoUploadState> = _profilePhotoUploadState.asStateFlow()
 
     private fun <T> Flow<T>.toSafeUiState(tag: String): StateFlow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
@@ -137,6 +153,10 @@ class HealthyHomeViewModel(
         (if (isAdminUser) repository.observeAuditLogs(currentUserId) else flowOf(emptyList()))
             .toSafeList("audit_logs")
 
+    val allWallpapers: StateFlow<List<AppWallpaper>> =
+        (if (isAdminUser) repository.observeAllWallpapers(currentUserId) else flowOf(emptyList()))
+            .toSafeList("wallpapers")
+
     fun clearToast() {
         _toastMessage.value = null
     }
@@ -174,21 +194,60 @@ class HealthyHomeViewModel(
         govIdRawNumber: String,
         documents: List<PendingDocumentDraft>,
         preferredAppLang: String,
+        profilePhotoDraft: PendingProfilePhotoDraft? = null,
         onSuccess: (String) -> Unit
     ) {
         viewModelScope.launch {
             _busy.value = true
+            var uploadedPhotoUrl = ""
+            var uploadedStoragePath = ""
+            var photoWarning: String? = null
+
+            if (profilePhotoDraft != null) {
+                _profilePhotoUploadState.value = ProfilePhotoUploadState(
+                    inProgress = true,
+                    progress = 0.08f,
+                    statusLabel = "Uploading profile picture..."
+                )
+                val uploadRes = ProfilePictureStorageHelper.uploadProfilePicture(
+                    role = "PATIENT",
+                    uid = currentUserId,
+                    draft = profilePhotoDraft
+                ) { fraction ->
+                    _profilePhotoUploadState.value = ProfilePhotoUploadState(
+                        inProgress = true,
+                        progress = fraction,
+                        statusLabel = "Uploading profile picture (${(fraction * 100).toInt()}%)..."
+                    )
+                }
+                uploadRes.onSuccess { asset ->
+                    uploadedPhotoUrl = asset.photoUrl
+                    uploadedStoragePath = asset.storagePath
+                }.onFailure { err ->
+                    photoWarning = err.localizedMessage ?: "Profile photo upload skipped"
+                }
+                _profilePhotoUploadState.value = ProfilePhotoUploadState()
+            }
+
             val result = repository.registerPatientProfile(
                 fullName, age, gender, mobile, alternateMobile, completeAddress,
                 country, state, district, city, pinCode, mapsLink, serviceRequired,
                 medicalCondition, preferredStartDate, shiftPreference, preferredLanguage,
-                additionalInstructions, govIdType, govIdRawNumber, documents, preferredAppLang
+                additionalInstructions, govIdType, govIdRawNumber, documents, preferredAppLang,
+                uploadedPhotoUrl, uploadedStoragePath
             )
             _busy.value = false
             result.onSuccess { code ->
-                _toastMessage.value = "Registration successful! Patient ID: $code"
+                _toastMessage.value = if (photoWarning != null) {
+                    "Registration successful! Patient ID: $code (Photo note: $photoWarning)"
+                } else {
+                    "Registration successful! Patient ID: $code"
+                }
                 onSuccess(code)
             }.onFailure { err ->
+                if (uploadedStoragePath.isNotBlank()) {
+                    ProfilePictureStorageHelper.deleteProfilePicture(uploadedStoragePath)
+                }
                 _toastMessage.value = err.localizedMessage ?: "Failed to complete patient registration"
             }
         }
@@ -252,24 +311,141 @@ class HealthyHomeViewModel(
         govIdRawNumber: String,
         documents: List<PendingDocumentDraft>,
         preferredAppLang: String,
+        profilePhotoDraft: PendingProfilePhotoDraft? = null,
         onSuccess: (String) -> Unit
     ) {
         viewModelScope.launch {
             _busy.value = true
+            var uploadedPhotoUrl = ""
+            var uploadedStoragePath = ""
+            var photoWarning: String? = null
+
+            if (profilePhotoDraft != null) {
+                _profilePhotoUploadState.value = ProfilePhotoUploadState(
+                    inProgress = true,
+                    progress = 0.08f,
+                    statusLabel = "Uploading profile picture..."
+                )
+                val uploadRes = ProfilePictureStorageHelper.uploadProfilePicture(
+                    role = "NURSE",
+                    uid = currentUserId,
+                    draft = profilePhotoDraft
+                ) { fraction ->
+                    _profilePhotoUploadState.value = ProfilePhotoUploadState(
+                        inProgress = true,
+                        progress = fraction,
+                        statusLabel = "Uploading profile picture (${(fraction * 100).toInt()}%)..."
+                    )
+                }
+                uploadRes.onSuccess { asset ->
+                    uploadedPhotoUrl = asset.photoUrl
+                    uploadedStoragePath = asset.storagePath
+                }.onFailure { err ->
+                    photoWarning = err.localizedMessage ?: "Profile photo upload skipped"
+                }
+                _profilePhotoUploadState.value = ProfilePhotoUploadState()
+            }
+
             val result = repository.registerCaregiverProfile(
                 fullName, fatherName, dateOfBirth, gender, mobile, alternateMobile,
                 emergencyContact, completeAddress, profession, councilRegNumber,
                 yearsExperience, languagesKnown, preferredWorkingArea, expectedSalary,
                 preferredShift, country, state, district, city, pinCode, mapsLink,
-                govIdType, govIdRawNumber, documents, preferredAppLang
+                govIdType, govIdRawNumber, documents, preferredAppLang,
+                uploadedPhotoUrl, uploadedStoragePath
             )
             _busy.value = false
             result.onSuccess { code ->
-                _toastMessage.value = "Application submitted! Nurse ID: $code (Pending Admin Verification)"
+                _toastMessage.value = if (photoWarning != null) {
+                    "Application submitted! Nurse ID: $code (Photo note: $photoWarning)"
+                } else {
+                    "Application submitted! Nurse ID: $code (Pending Admin Verification)"
+                }
                 onSuccess(code)
             }.onFailure { err ->
+                if (uploadedStoragePath.isNotBlank()) {
+                    ProfilePictureStorageHelper.deleteProfilePicture(uploadedStoragePath)
+                }
                 _toastMessage.value = err.localizedMessage ?: "Failed to submit nurse registration"
             }
+        }
+    }
+
+    fun updatePatientProfilePhoto(patient: PatientProfile, draft: PendingProfilePhotoDraft) {
+        if (patient.userId != currentUserId) {
+            _toastMessage.value = "You can only update your own profile picture."
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            _profilePhotoUploadState.value = ProfilePhotoUploadState(
+                inProgress = true,
+                progress = 0.08f,
+                statusLabel = "Uploading profile picture..."
+            )
+            val storageRes = ProfilePictureStorageHelper.uploadProfilePicture(
+                role = "PATIENT",
+                uid = currentUserId,
+                draft = draft
+            ) { fraction ->
+                _profilePhotoUploadState.value = ProfilePhotoUploadState(
+                    inProgress = true,
+                    progress = fraction,
+                    statusLabel = "Uploading profile picture (${(fraction * 100).toInt()}%)..."
+                )
+            }
+            storageRes.onSuccess { asset ->
+                val saveRes = repository.updatePatientProfilePhoto(patient, asset.photoUrl, asset.storagePath)
+                saveRes.onSuccess {
+                    _toastMessage.value = "Profile picture updated successfully."
+                }.onFailure { err ->
+                    ProfilePictureStorageHelper.deleteProfilePicture(asset.storagePath)
+                    _toastMessage.value = err.localizedMessage ?: "Failed to save profile picture."
+                }
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to upload profile picture."
+            }
+            _profilePhotoUploadState.value = ProfilePhotoUploadState()
+            _busy.value = false
+        }
+    }
+
+    fun updateNurseProfilePhoto(nurse: CaregiverProfile, draft: PendingProfilePhotoDraft) {
+        if (nurse.userId != currentUserId) {
+            _toastMessage.value = "You can only update your own profile picture."
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            _profilePhotoUploadState.value = ProfilePhotoUploadState(
+                inProgress = true,
+                progress = 0.08f,
+                statusLabel = "Uploading profile picture..."
+            )
+            val storageRes = ProfilePictureStorageHelper.uploadProfilePicture(
+                role = "NURSE",
+                uid = currentUserId,
+                draft = draft
+            ) { fraction ->
+                _profilePhotoUploadState.value = ProfilePhotoUploadState(
+                    inProgress = true,
+                    progress = fraction,
+                    statusLabel = "Uploading profile picture (${(fraction * 100).toInt()}%)..."
+                )
+            }
+            storageRes.onSuccess { asset ->
+                val saveRes = repository.updateCaregiverProfilePhoto(nurse, asset.photoUrl, asset.storagePath)
+                saveRes.onSuccess {
+                    _toastMessage.value = "Profile picture updated successfully."
+                }.onFailure { err ->
+                    ProfilePictureStorageHelper.deleteProfilePicture(asset.storagePath)
+                    _toastMessage.value = err.localizedMessage ?: "Failed to save profile picture."
+                }
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to upload profile picture."
+            }
+            _profilePhotoUploadState.value = ProfilePhotoUploadState()
+            _busy.value = false
         }
     }
 
@@ -460,6 +636,145 @@ class HealthyHomeViewModel(
         }
     }
 
+    fun adminEditPatient(
+        patient: PatientProfile,
+        fullName: String,
+        age: Int,
+        gender: String,
+        mobile: String,
+        alternateMobile: String,
+        completeAddress: String,
+        city: String,
+        district: String,
+        state: String,
+        pinCode: String,
+        serviceRequired: String,
+        medicalCondition: String,
+        shiftPreference: String,
+        additionalInstructions: String,
+        onDone: () -> Unit
+    ) {
+        if (!isAdminUser) {
+            _toastMessage.value = "Only authorized Admin users can edit profiles."
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.adminEditPatientProfile(
+                patient, fullName, age, gender, mobile, alternateMobile, completeAddress,
+                city, district, state, pinCode, serviceRequired, medicalCondition,
+                shiftPreference, additionalInstructions
+            )
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Patient profile ${patient.patientCode} updated."
+                onDone()
+            }.onFailure {
+                _toastMessage.value = it.localizedMessage ?: "Failed to update patient profile."
+            }
+        }
+    }
+
+    fun adminEditCaregiver(
+        nurse: CaregiverProfile,
+        fullName: String,
+        fatherName: String,
+        mobile: String,
+        alternateMobile: String,
+        emergencyContact: String,
+        completeAddress: String,
+        city: String,
+        district: String,
+        state: String,
+        pinCode: String,
+        profession: String,
+        councilRegNumber: String,
+        yearsExperience: Int,
+        preferredWorkingArea: String,
+        expectedSalary: Int,
+        dailySalaryRate: Int,
+        preferredShift: String,
+        onDone: () -> Unit
+    ) {
+        if (!isAdminUser) {
+            _toastMessage.value = "Only authorized Admin users can edit profiles."
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.adminEditCaregiverProfile(
+                nurse, fullName, fatherName, mobile, alternateMobile, emergencyContact,
+                completeAddress, city, district, state, pinCode, profession, councilRegNumber,
+                yearsExperience, preferredWorkingArea, expectedSalary, dailySalaryRate, preferredShift
+            )
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Nurse profile ${nurse.nurseCode} updated."
+                onDone()
+            }.onFailure {
+                _toastMessage.value = it.localizedMessage ?: "Failed to update nurse profile."
+            }
+        }
+    }
+
+    fun adminChangePatientStatus(
+        patient: PatientProfile,
+        newStatus: String,
+        reason: String,
+        onDone: () -> Unit
+    ) {
+        if (!isAdminUser) {
+            _toastMessage.value = "Only authorized Admin users can manage profile status."
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.adminChangePatientAccountStatus(patient, newStatus, reason)
+            _busy.value = false
+            res.onSuccess {
+                val label = when (newStatus) {
+                    ProfileAccountStatus.SUSPENDED -> "suspended"
+                    ProfileAccountStatus.ARCHIVED -> "archived"
+                    ProfileAccountStatus.DELETED -> "moved to deleted (records preserved)"
+                    else -> "reactivated"
+                }
+                _toastMessage.value = "Patient ${patient.fullName} $label."
+                onDone()
+            }.onFailure {
+                _toastMessage.value = it.localizedMessage ?: "Failed to update patient status."
+            }
+        }
+    }
+
+    fun adminChangeCaregiverStatus(
+        nurse: CaregiverProfile,
+        newStatus: String,
+        reason: String,
+        onDone: () -> Unit
+    ) {
+        if (!isAdminUser) {
+            _toastMessage.value = "Only authorized Admin users can manage profile status."
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.adminChangeCaregiverAccountStatus(nurse, newStatus, reason)
+            _busy.value = false
+            res.onSuccess {
+                val label = when (newStatus) {
+                    ProfileAccountStatus.SUSPENDED -> "suspended"
+                    ProfileAccountStatus.ARCHIVED -> "archived"
+                    ProfileAccountStatus.DELETED -> "moved to deleted (records preserved)"
+                    else -> "reactivated"
+                }
+                _toastMessage.value = "Nurse ${nurse.fullName} $label."
+                onDone()
+            }.onFailure {
+                _toastMessage.value = it.localizedMessage ?: "Failed to update nurse status."
+            }
+        }
+    }
+
     fun adminVerifyDocument(doc: UserDocument, status: String, remarks: String) {
         viewModelScope.launch {
             _busy.value = true
@@ -522,6 +837,170 @@ class HealthyHomeViewModel(
             _busy.value = false
             res.onSuccess { _toastMessage.value = "Company & UPI settings saved" }
                 .onFailure { _toastMessage.value = it.localizedMessage ?: "Failed to save settings" }
+        }
+    }
+
+    // --- ADMIN WALLPAPER MANAGEMENT ---
+
+    fun adminUploadWallpapers(context: Context, uris: List<Uri>) {
+        if (!isAdminUser) {
+            _toastMessage.value = "Only authorized Admin accounts can manage wallpapers."
+            return
+        }
+        if (uris.isEmpty()) return
+
+        viewModelScope.launch {
+            val currentList = allWallpapers.value
+            val remainingSlots = (WallpaperConstraints.MAX_WALLPAPERS - currentList.size).coerceAtLeast(0)
+            if (remainingSlots <= 0) {
+                _toastMessage.value = "Maximum ${WallpaperConstraints.MAX_WALLPAPERS} wallpapers reached. Delete or replace an existing image."
+                return@launch
+            }
+
+            val toUpload = uris.take(remainingSlots)
+            var nextSortOrder = (currentList.maxOfOrNull { it.sortOrder }?.toInt() ?: -1) + 1
+            var successCount = 0
+            var lastError: String? = null
+
+            _busy.value = true
+            toUpload.forEachIndexed { idx, uri ->
+                _wallpaperUploadState.value = WallpaperUploadState(
+                    inProgress = true,
+                    progress = 0.05f,
+                    statusLabel = "Uploading ${idx + 1} of ${toUpload.size}...",
+                    currentIndex = idx + 1,
+                    totalCount = toUpload.size
+                )
+
+                val storageRes = WallpaperStorageHelper.uploadWallpaperImage(context, uri) { fraction ->
+                    _wallpaperUploadState.value = _wallpaperUploadState.value.copy(
+                        progress = fraction,
+                        statusLabel = "Uploading ${idx + 1} of ${toUpload.size} (${(fraction * 100).toInt()}%)"
+                    )
+                }
+
+                storageRes.onSuccess { asset ->
+                    val title = "Wallpaper ${currentList.size + successCount + 1}"
+                    val firestoreRes = repository.adminCreateWallpaper(
+                        asset = asset,
+                        title = title,
+                        sortOrder = nextSortOrder,
+                        active = true
+                    )
+                    firestoreRes.onSuccess {
+                        successCount++
+                        nextSortOrder++
+                    }.onFailure { err ->
+                        // Roll back uploaded Storage file if Firestore metadata write fails
+                        WallpaperStorageHelper.deleteWallpaperFile(asset.storagePath)
+                        lastError = err.localizedMessage ?: "Failed to save wallpaper metadata"
+                    }
+                }.onFailure { err ->
+                    lastError = err.localizedMessage ?: "Failed to upload image to Firebase Storage"
+                }
+            }
+
+            _wallpaperUploadState.value = WallpaperUploadState()
+            _busy.value = false
+
+            _toastMessage.value = when {
+                successCount == toUpload.size -> {
+                    val skipped = uris.size - toUpload.size
+                    if (skipped > 0) "$successCount wallpaper(s) uploaded ($skipped skipped due to max 10 limit)."
+                    else "$successCount wallpaper(s) uploaded successfully."
+                }
+                successCount > 0 -> "$successCount of ${toUpload.size} uploaded. Error: ${lastError ?: "Unknown error"}"
+                else -> lastError ?: "Wallpaper upload failed."
+            }
+        }
+    }
+
+    fun adminReplaceWallpaper(context: Context, existing: AppWallpaper, newUri: Uri) {
+        if (!isAdminUser) {
+            _toastMessage.value = "Only authorized Admin accounts can manage wallpapers."
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            _wallpaperUploadState.value = WallpaperUploadState(
+                inProgress = true,
+                progress = 0.05f,
+                statusLabel = "Replacing ${existing.title}...",
+                currentIndex = 1,
+                totalCount = 1
+            )
+
+            val storageRes = WallpaperStorageHelper.uploadWallpaperImage(context, newUri) { fraction ->
+                _wallpaperUploadState.value = _wallpaperUploadState.value.copy(
+                    progress = fraction,
+                    statusLabel = "Replacing ${existing.title} (${(fraction * 100).toInt()}%)"
+                )
+            }
+
+            storageRes.onSuccess { newAsset ->
+                val updateRes = repository.adminReplaceWallpaper(existing, newAsset)
+                updateRes.onSuccess {
+                    _toastMessage.value = "Wallpaper replaced successfully."
+                }.onFailure { err ->
+                    WallpaperStorageHelper.deleteWallpaperFile(newAsset.storagePath)
+                    _toastMessage.value = err.localizedMessage ?: "Failed to update wallpaper metadata."
+                }
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to upload replacement image."
+            }
+
+            _wallpaperUploadState.value = WallpaperUploadState()
+            _busy.value = false
+        }
+    }
+
+    fun adminToggleWallpaperActive(wallpaper: AppWallpaper, active: Boolean) {
+        if (!isAdminUser) return
+        viewModelScope.launch {
+            val res = repository.adminToggleWallpaperActive(wallpaper, active)
+            res.onSuccess {
+                _toastMessage.value = if (active) "${wallpaper.title} activated" else "${wallpaper.title} deactivated"
+            }.onFailure {
+                _toastMessage.value = it.localizedMessage ?: "Failed to update wallpaper status"
+            }
+        }
+    }
+
+    fun adminMoveWallpaper(wallpaperId: String, moveUp: Boolean) {
+        if (!isAdminUser) return
+        val current = allWallpapers.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == wallpaperId }
+        if (idx < 0) return
+        val targetIdx = if (moveUp) idx - 1 else idx + 1
+        if (targetIdx !in current.indices) return
+
+        val moved = current.removeAt(idx)
+        current.add(targetIdx, moved)
+
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.adminReorderWallpapers(current)
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Wallpaper order updated"
+            }.onFailure {
+                _toastMessage.value = it.localizedMessage ?: "Failed to reorder wallpapers"
+            }
+        }
+    }
+
+    fun adminDeleteWallpaper(wallpaper: AppWallpaper) {
+        if (!isAdminUser) return
+        val remaining = allWallpapers.value.filter { it.id != wallpaper.id }
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.adminDeleteWallpaper(wallpaper, remaining)
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Wallpaper deleted"
+            }.onFailure {
+                _toastMessage.value = it.localizedMessage ?: "Failed to delete wallpaper"
+            }
         }
     }
 }

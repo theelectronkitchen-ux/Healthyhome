@@ -1,8 +1,20 @@
 package com.example
 
+import com.example.data.model.AppWallpaper
+import com.example.data.model.CaregiverProfile
 import com.example.data.model.CompanyDefaults
 import com.example.data.model.HealthcareCatalog
+import com.example.data.model.PatientProfile
+import com.example.data.model.PendingProfilePhotoDraft
+import com.example.data.model.ProfileAccountStatus
+import com.example.data.model.ProfilePhotoUploadState
+import com.example.data.model.ProfilePictureConstraints
+import com.example.data.model.UserProfile
 import com.example.data.model.ValidationUtils
+import com.example.data.model.WallpaperConstraints
+import com.example.data.model.WallpaperUploadState
+import com.example.data.model.effectiveAccountStatus
+import com.example.data.util.ProfilePictureStorageHelper
 import com.example.data.util.UpiPaymentHelper
 import com.example.ui.components.calculateAgeFromIsoDate
 import com.example.ui.components.matchesMobileQuery
@@ -86,5 +98,89 @@ class ExampleUnitTest {
         assertTrue(CompanyDefaults.BOOTSTRAPPED_ADMIN_EMAILS.contains("siddhubidh1@gmail.com"))
         assertTrue(CompanyDefaults.BOOTSTRAPPED_ADMIN_EMAILS.contains("healthyhomehealthcare24@gmail.com"))
         assertTrue(CompanyDefaults.BOOTSTRAPPED_ADMIN_EMAILS.contains("healthyhomehelathcare24@gmail.com"))
+    }
+
+    @Test
+    fun wallpaperConstraintsAndModel_enforceLimitsAndOrdering() {
+        assertEquals(5, WallpaperConstraints.MIN_RECOMMENDED)
+        assertEquals(10, WallpaperConstraints.MAX_WALLPAPERS)
+        assertEquals(10L * 1024L * 1024L, WallpaperConstraints.MAX_IMAGE_BYTES)
+
+        val defaultWallpaper = AppWallpaper(id = "wp_1", imageUrl = "https://firebasestorage.googleapis.com/v0/b/test/o/wp_1.jpg")
+        assertTrue(defaultWallpaper.active)
+        assertEquals(0, defaultWallpaper.sortOrder)
+
+        val unordered = listOf(
+            AppWallpaper(id = "wp_3", sortOrder = 2, active = true),
+            AppWallpaper(id = "wp_1", sortOrder = 0, active = true),
+            AppWallpaper(id = "wp_2", sortOrder = 1, active = false)
+        )
+        val ordered = unordered.sortedBy { it.sortOrder }
+        assertEquals(listOf("wp_1", "wp_2", "wp_3"), ordered.map { it.id })
+
+        val idleState = WallpaperUploadState()
+        assertFalse(idleState.inProgress)
+        assertEquals(0f, idleState.progress, 0.0001f)
+    }
+
+    @Test
+    fun profilePictureFormatValidation_allowsOnlyJpgJpegPng() {
+        assertTrue(ProfilePictureStorageHelper.isSupportedFormat("image/jpeg", "photo.jpg"))
+        assertTrue(ProfilePictureStorageHelper.isSupportedFormat("image/jpg", "avatar.JPEG"))
+        assertTrue(ProfilePictureStorageHelper.isSupportedFormat("image/png", "portrait.PNG"))
+        assertTrue(ProfilePictureStorageHelper.isSupportedFormat(null, "nurse_pic.jpeg"))
+        assertTrue(ProfilePictureStorageHelper.isSupportedFormat("image/png", null))
+
+        assertFalse(ProfilePictureStorageHelper.isSupportedFormat("image/webp", "photo.webp"))
+        assertFalse(ProfilePictureStorageHelper.isSupportedFormat("image/gif", "anim.gif"))
+        assertFalse(ProfilePictureStorageHelper.isSupportedFormat("application/pdf", "id_card.pdf"))
+        assertFalse(ProfilePictureStorageHelper.isSupportedFormat(null, "no_ext"))
+
+        assertEquals(5L * 1024L * 1024L, ProfilePictureConstraints.MAX_IMAGE_BYTES)
+        assertEquals(512, ProfilePictureConstraints.OUTPUT_DIMENSION_PX)
+
+        val draftA = PendingProfilePhotoDraft(byteArrayOf(1, 2, 3), "image/jpeg", "jpg", "a.jpg")
+        val draftB = PendingProfilePhotoDraft(byteArrayOf(1, 2, 3), "image/jpeg", "jpg", "a.jpg")
+        val draftC = PendingProfilePhotoDraft(byteArrayOf(4, 5, 6), "image/png", "png", "c.png")
+        assertEquals(draftA, draftB)
+        assertNotEquals(draftA, draftC)
+
+        val idleUpload = ProfilePhotoUploadState()
+        assertFalse(idleUpload.inProgress)
+        assertEquals(0f, idleUpload.progress, 0.0001f)
+    }
+
+    @Test
+    fun profileAccountLifecycle_resolvesStatusesAndLegacySuspendedFallback() {
+        val activeUser = UserProfile(id = "u1", userId = "u1", role = "PATIENT")
+        assertEquals(ProfileAccountStatus.ACTIVE, activeUser.effectiveAccountStatus)
+
+        val suspendedUser = UserProfile(id = "u2", userId = "u2", role = "PATIENT", accountStatus = ProfileAccountStatus.SUSPENDED)
+        assertEquals(ProfileAccountStatus.SUSPENDED, suspendedUser.effectiveAccountStatus)
+
+        val archivedPatient = PatientProfile(id = "p1", accountStatus = ProfileAccountStatus.ARCHIVED)
+        assertEquals(ProfileAccountStatus.ARCHIVED, archivedPatient.effectiveAccountStatus)
+
+        val deletedPatient = PatientProfile(id = "p2", accountStatus = ProfileAccountStatus.DELETED)
+        assertEquals(ProfileAccountStatus.DELETED, deletedPatient.effectiveAccountStatus)
+
+        val legacySuspendedNurse = CaregiverProfile(id = "n1", suspended = true, accountStatus = "")
+        assertEquals(ProfileAccountStatus.SUSPENDED, legacySuspendedNurse.effectiveAccountStatus)
+
+        val archivedNurse = CaregiverProfile(id = "n2", suspended = false, accountStatus = ProfileAccountStatus.ARCHIVED)
+        assertEquals(ProfileAccountStatus.ARCHIVED, archivedNurse.effectiveAccountStatus)
+
+        val deletedNurse = CaregiverProfile(id = "n3", suspended = true, accountStatus = ProfileAccountStatus.DELETED)
+        assertEquals(ProfileAccountStatus.DELETED, deletedNurse.effectiveAccountStatus)
+
+        assertEquals(
+            setOf(
+                ProfileAccountStatus.ACTIVE,
+                ProfileAccountStatus.SUSPENDED,
+                ProfileAccountStatus.ARCHIVED,
+                ProfileAccountStatus.DELETED
+            ),
+            ProfileAccountStatus.all
+        )
     }
 }

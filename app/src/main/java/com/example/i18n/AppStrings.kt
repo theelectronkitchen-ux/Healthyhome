@@ -192,6 +192,10 @@ data class BilingualStrings(
         "HALF_DAY" -> t("Half Day", "आधा दिन")
         "CHECKED_IN" -> t("Checked In", "चेक-इन")
         "CHECKED_OUT" -> t("Checked Out", "चेक-आउट")
+        "ACTIVE" -> t("Active", "सक्रिय")
+        "SUSPENDED" -> t("Suspended", "निलंबित")
+        "ARCHIVED" -> t("Archived", "आर्काइव")
+        "DELETED" -> t("Deleted", "हटाया गया")
         else -> status.replace('_', ' ')
     }
 }

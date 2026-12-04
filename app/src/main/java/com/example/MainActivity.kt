@@ -37,12 +37,15 @@ import com.example.data.auth.isFirebaseInitialized
 import com.example.data.auth.signOutUser
 import com.example.data.local.LanguagePreferences
 import com.example.data.local.LocalCacheDatabase
+import com.example.data.model.ProfileAccountStatus
+import com.example.data.model.effectiveAccountStatus
 import com.example.data.remote.UiState
 import com.example.data.repository.HealthcareRepository
 import com.example.i18n.AppLanguage
 import com.example.i18n.BilingualStrings
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.ConfirmExitBackHandler
+import com.example.ui.components.SuspendedAccountScreen
 import com.example.ui.components.screenTransitionSpec
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthRoleScreen
@@ -70,6 +73,7 @@ class MainActivity : ComponentActivity() {
 
 private enum class AppWorkspaceRoute {
     ADMIN_DASHBOARD,
+    ACCOUNT_RESTRICTED,
     LOADING,
     ERROR_PATIENT_REG,
     ADD_FAMILY_PATIENT,
@@ -170,6 +174,7 @@ private fun AuthenticatedSessionHost(
     val profileState by viewModel.userProfileState.collectAsStateWithLifecycle()
     val patientProfiles by viewModel.patientProfiles.collectAsStateWithLifecycle()
     val caregiverProfile by viewModel.caregiverProfile.collectAsStateWithLifecycle()
+    val companySettings by viewModel.companySettings.collectAsStateWithLifecycle()
     val isBusy by viewModel.busy.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
@@ -194,9 +199,34 @@ private fun AuthenticatedSessionHost(
         signOutUser(credentialManager, scope)
     }
 
-    val route = remember(isAdminUser, adminWorkspaceOverride, profileState, addingFamilyPatient, caregiverProfile, patientProfiles, initialRoleIntent) {
+    val currentProfile = (profileState as? UiState.Success)?.data
+    val restrictedStatusInfo: Pair<String, String>? = remember(isAdminUser, currentProfile, caregiverProfile, patientProfiles) {
+        if (isAdminUser) {
+            null
+        } else {
+            val userStatus = currentProfile?.effectiveAccountStatus ?: ProfileAccountStatus.ACTIVE
+            val nurseStatus = caregiverProfile?.effectiveAccountStatus ?: ProfileAccountStatus.ACTIVE
+            val allPatientsRestricted = patientProfiles.isNotEmpty() &&
+                patientProfiles.all { it.effectiveAccountStatus != ProfileAccountStatus.ACTIVE }
+            when {
+                userStatus != ProfileAccountStatus.ACTIVE ->
+                    userStatus to (currentProfile?.statusReason.orEmpty())
+                nurseStatus != ProfileAccountStatus.ACTIVE ->
+                    nurseStatus to (caregiverProfile?.statusReason.orEmpty())
+                allPatientsRestricted -> {
+                    val primary = patientProfiles.first()
+                    primary.effectiveAccountStatus to primary.statusReason
+                }
+                else -> null
+            }
+        }
+    }
+
+    val route = remember(isAdminUser, adminWorkspaceOverride, profileState, addingFamilyPatient, caregiverProfile, patientProfiles, initialRoleIntent, restrictedStatusInfo) {
         if (isAdminUser && adminWorkspaceOverride == "ADMIN") {
             AppWorkspaceRoute.ADMIN_DASHBOARD
+        } else if (restrictedStatusInfo != null) {
+            AppWorkspaceRoute.ACCOUNT_RESTRICTED
         } else {
             when (val state = profileState) {
                 is UiState.Loading -> AppWorkspaceRoute.LOADING
@@ -221,8 +251,6 @@ private fun AuthenticatedSessionHost(
         }
     }
 
-    val currentProfile = (profileState as? UiState.Success)?.data
-
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { outerPadding ->
@@ -244,6 +272,17 @@ private fun AuthenticatedSessionHost(
                         )
                     }
 
+                    AppWorkspaceRoute.ACCOUNT_RESTRICTED -> {
+                        val (acctStatus, reason) = restrictedStatusInfo
+                            ?: (ProfileAccountStatus.SUSPENDED to "")
+                        SuspendedAccountScreen(
+                            accountStatus = acctStatus,
+                            reason = reason,
+                            companySettings = companySettings,
+                            onSignOut = handleSignOut
+                        )
+                    }
+
                     AppWorkspaceRoute.LOADING -> {
                         ConfirmExitBackHandler()
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -260,11 +299,11 @@ private fun AuthenticatedSessionHost(
                             onBack = if (isAdminUser) ({ adminWorkspaceOverride = "ADMIN" }) else null,
                             onSwitchToNurse = { onUpdateRoleIntent("NURSE") },
                             onMessage = viewModel::showToast,
-                            onSubmit = { fullName, age, gender, mobile, alt, addr, country, st, dist, city, pin, maps, svc, cond, dt, shift, lang, instr, idType, idNum, docs ->
+                            onSubmit = { fullName, age, gender, mobile, alt, addr, country, st, dist, city, pin, maps, svc, cond, dt, shift, lang, instr, idType, idNum, docs, photoDraft ->
                                 viewModel.registerPatient(
                                     fullName, age, gender, mobile, alt, addr, country, st, dist,
                                     city, pin, maps, svc, cond, dt, shift, lang, instr, idType,
-                                    idNum, docs, currentLanguage.code
+                                    idNum, docs, currentLanguage.code, photoDraft
                                 ) {}
                             }
                         )
@@ -279,11 +318,11 @@ private fun AuthenticatedSessionHost(
                             onBack = { addingFamilyPatient = false },
                             onSwitchToNurse = null,
                             onMessage = viewModel::showToast,
-                            onSubmit = { fullName, age, gender, mobile, alt, addr, country, st, dist, city, pin, maps, svc, cond, dt, shift, lang, instr, idType, idNum, docs ->
+                            onSubmit = { fullName, age, gender, mobile, alt, addr, country, st, dist, city, pin, maps, svc, cond, dt, shift, lang, instr, idType, idNum, docs, photoDraft ->
                                 viewModel.registerPatient(
                                     fullName, age, gender, mobile, alt, addr, country, st, dist,
                                     city, pin, maps, svc, cond, dt, shift, lang, instr, idType,
-                                    idNum, docs, currentLanguage.code
+                                    idNum, docs, currentLanguage.code, photoDraft
                                 ) { addingFamilyPatient = false }
                             }
                         )
@@ -302,11 +341,12 @@ private fun AuthenticatedSessionHost(
                                 }
                             } else null,
                             onMessage = viewModel::showToast,
-                            onSubmit = { fullName, father, dob, gender, mobile, alt, emerg, addr, prof, council, exp, langs, area, salary, shift, country, st, dist, city, pin, maps, idType, idNum, docs ->
+                            onSubmit = { fullName, father, dob, gender, mobile, alt, emerg, addr, prof, council, exp, langs, area, salary, shift, country, st, dist, city, pin, maps, idType, idNum, docs, photoDraft ->
                                 viewModel.registerCaregiver(
                                     fullName, father, dob, gender, mobile, alt, emerg, addr,
                                     prof, council, exp, langs, area, salary, shift, country,
-                                    st, dist, city, pin, maps, idType, idNum, docs, currentLanguage.code
+                                    st, dist, city, pin, maps, idType, idNum, docs, currentLanguage.code,
+                                    photoDraft
                                 ) {}
                             }
                         )
@@ -336,11 +376,11 @@ private fun AuthenticatedSessionHost(
                                 }
                             } else null,
                             onMessage = viewModel::showToast,
-                            onSubmit = { fullName, age, gender, mobile, alt, addr, country, st, dist, city, pin, maps, svc, cond, dt, shift, lang, instr, idType, idNum, docs ->
+                            onSubmit = { fullName, age, gender, mobile, alt, addr, country, st, dist, city, pin, maps, svc, cond, dt, shift, lang, instr, idType, idNum, docs, photoDraft ->
                                 viewModel.registerPatient(
                                     fullName, age, gender, mobile, alt, addr, country, st, dist,
                                     city, pin, maps, svc, cond, dt, shift, lang, instr, idType,
-                                    idNum, docs, currentLanguage.code
+                                    idNum, docs, currentLanguage.code, photoDraft
                                 ) {}
                             }
                         )

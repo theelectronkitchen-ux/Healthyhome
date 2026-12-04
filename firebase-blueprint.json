@@ -24,6 +24,12 @@
         "preferredLanguage": { "type": "string", "enum": ["en", "hi"] },
         "publicCode": { "type": "string" },
         "registrationComplete": { "type": "boolean" },
+        "profilePhotoUrl": { "type": "string" },
+        "profilePhotoStoragePath": { "type": "string" },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "ARCHIVED", "DELETED"] },
+        "statusReason": { "type": "string" },
+        "statusUpdatedByEmail": { "type": "string" },
+        "statusUpdatedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -59,6 +65,12 @@
         "govIdHash": { "type": "string" },
         "consentAccepted": { "type": "boolean" },
         "registrationStatus": { "type": "string", "enum": ["REGISTERED", "VERIFIED"] },
+        "profilePhotoUrl": { "type": "string" },
+        "profilePhotoStoragePath": { "type": "string" },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "ARCHIVED", "DELETED"] },
+        "statusReason": { "type": "string" },
+        "statusUpdatedByEmail": { "type": "string" },
+        "statusUpdatedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -99,6 +111,14 @@
         "verificationStatus": { "type": "string", "enum": ["PENDING", "UNDER_REVIEW", "VERIFIED", "REJECTED"] },
         "adminRemarks": { "type": "string" },
         "availableForDuty": { "type": "boolean" },
+        "dailySalaryRate": { "type": "integer" },
+        "suspended": { "type": "boolean" },
+        "profilePhotoUrl": { "type": "string" },
+        "profilePhotoStoragePath": { "type": "string" },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "ARCHIVED", "DELETED"] },
+        "statusReason": { "type": "string" },
+        "statusUpdatedByEmail": { "type": "string" },
+        "statusUpdatedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -267,6 +287,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["companyName", "tagline", "address", "phone", "email", "website", "upiId", "upiPayeeName", "updatedAt"]
+    },
+    "AppWallpaper": {
+      "title": "AppWallpaper",
+      "description": "Admin-managed wallpaper image metadata stored in Firebase Storage with ordering and activation controls.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "storagePath": { "type": "string" },
+        "fileName": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "sortOrder": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "uploadedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "imageUrl", "storagePath", "fileName", "fileSizeBytes", "sortOrder", "active", "uploadedByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -317,6 +355,10 @@
     "/company_settings/{settingId}": {
       "schema": { "$ref": "#/entities/CompanySettings" },
       "description": "Company contact details and Phase 1 UPI settings."
+    },
+    "/wallpapers/{wallpaperId}": {
+      "schema": { "$ref": "#/entities/AppWallpaper" },
+      "description": "Admin-managed wallpaper catalog stored in Firebase Storage."
     }
   }
 }

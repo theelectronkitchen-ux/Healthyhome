@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AssignmentInd
 import androidx.compose.material.icons.filled.Badge
@@ -78,7 +80,11 @@ import com.example.ui.components.AppButtonShape
 import com.example.ui.components.Base64ImagePreviewDialog
 import com.example.ui.components.CompanyContactCard
 import com.example.ui.components.ConfirmExitBackHandler
+import com.example.ui.components.FullProfilePhotoDialog
 import com.example.ui.components.LanguageTogglePill
+import com.example.ui.components.ProfileAvatar
+import com.example.ui.components.ProfilePhotoCropPreviewDialog
+import com.example.ui.components.ProfilePhotoUploadBanner
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.tabTransitionSpec
@@ -104,11 +110,22 @@ fun NurseDashboardScreen(
     val documents by viewModel.myDocuments.collectAsStateWithLifecycle()
     val notifications by viewModel.myNotifications.collectAsStateWithLifecycle()
     val companySettings by viewModel.companySettings.collectAsStateWithLifecycle()
+    val photoUploadState by viewModel.profilePhotoUploadState.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showNotifs by remember { mutableStateOf(false) }
     var previewDoc by remember { mutableStateOf<UserDocument?>(null) }
     var reuploadTargetDocId by remember { mutableStateOf<String?>(null) }
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    var showFullProfilePhoto by remember { mutableStateOf(false) }
+
+    val profilePhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            pendingCropUri = uri
+        }
+    }
 
     // Never exit directly on Back press: return to Overview -> Admin Portal (if inspecting) -> Exit confirmation dialog
     BackHandler(enabled = selectedTab != 0) {
@@ -218,6 +235,11 @@ fun NurseDashboardScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (photoUploadState.inProgress) {
+                    item {
+                        ProfilePhotoUploadBanner(uploadState = photoUploadState)
+                    }
+                }
                 item {
                     Card(
                         shape = RoundedCornerShape(20.dp),
@@ -225,10 +247,31 @@ fun NurseDashboardScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column {
-                                    Text(profile?.fullName ?: "Caregiver", style = MaterialTheme.typography.headlineSmall)
-                                    Text("${profile?.nurseCode ?: ""} • ${profile?.profession ?: ""}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ProfileAvatar(
+                                    photoUrl = profile?.profilePhotoUrl.orEmpty(),
+                                    name = profile?.fullName ?: "Caregiver",
+                                    isNurse = true,
+                                    size = 60.dp,
+                                    onClick = { showFullProfilePhoto = true },
+                                    modifier = Modifier.testTag("nurse_overview_avatar")
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = profile?.fullName ?: "Caregiver",
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${profile?.nurseCode ?: ""} • ${profile?.profession ?: ""}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                                 StatusBadge(profile?.verificationStatus ?: "PENDING")
                             }
@@ -490,11 +533,50 @@ fun NurseDashboardScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (photoUploadState.inProgress) {
+                    item {
+                        ProfilePhotoUploadBanner(uploadState = photoUploadState)
+                    }
+                }
                 profile?.let { n ->
                     item {
                         Card(shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                SectionHeader(Icons.Default.Badge, "${n.fullName} (${n.nurseCode})")
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ProfileAvatar(
+                                        photoUrl = n.profilePhotoUrl,
+                                        name = n.fullName,
+                                        isNurse = true,
+                                        size = 68.dp,
+                                        onClick = { showFullProfilePhoto = true },
+                                        modifier = Modifier.testTag("nurse_profile_avatar")
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(n.fullName, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${n.nurseCode} • ${n.profession}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                        FilledTonalButton(
+                                            onClick = {
+                                                profilePhotoPicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                            enabled = !photoUploadState.inProgress,
+                                            shape = AppButtonShape,
+                                            modifier = Modifier.testTag("nurse_update_photo_btn")
+                                        ) {
+                                            Icon(Icons.Default.AddAPhoto, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                if (n.profilePhotoUrl.isBlank()) s.t("Add Profile Photo", "प्रोफ़ाइल फोटो लगाएँ")
+                                                else s.t("Change Photo", "फोटो बदलें")
+                                            )
+                                        }
+                                    }
+                                }
                                 Text("${s.t("Qualification", "योग्यता")}: ${n.profession} • ${n.yearsExperience} yrs exp", style = MaterialTheme.typography.bodyMedium)
                                 if (n.councilRegNumber.isNotBlank()) {
                                     Text("${s.t("Council Reg #", "काउंसिल पंजीकरण")}: ${n.councilRegNumber}", style = MaterialTheme.typography.bodySmall)
@@ -551,6 +633,35 @@ fun NurseDashboardScreen(
             subtitle = d.fileName,
             base64 = d.previewBase64,
             onDismiss = { previewDoc = null }
+        )
+    }
+
+    pendingCropUri?.let { uri ->
+        val currentNurse = caregiver
+        if (currentNurse != null) {
+            ProfilePhotoCropPreviewDialog(
+                sourceUri = uri,
+                onDismiss = { pendingCropUri = null },
+                onConfirmDraft = { readyDraft ->
+                    pendingCropUri = null
+                    viewModel.updateNurseProfilePhoto(currentNurse, readyDraft)
+                },
+                onError = { msg ->
+                    pendingCropUri = null
+                    viewModel.showToast(msg)
+                }
+            )
+        }
+    }
+
+    if (showFullProfilePhoto && caregiver != null) {
+        val n = caregiver!!
+        FullProfilePhotoDialog(
+            title = n.fullName,
+            subtitle = "${n.nurseCode} • ${n.profession}",
+            photoUrl = n.profilePhotoUrl,
+            isNurse = true,
+            onDismiss = { showFullProfilePhoto = false }
         )
     }
 }

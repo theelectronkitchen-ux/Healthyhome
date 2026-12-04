@@ -3,6 +3,8 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,8 +29,10 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -62,6 +66,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -72,8 +77,10 @@ import com.example.data.model.CaregiverProfile
 import com.example.data.model.CompanyDefaults
 import com.example.data.model.CompanySettings
 import com.example.data.model.PatientProfile
+import com.example.data.model.ProfileAccountStatus
 import com.example.data.model.ServiceBooking
 import com.example.data.model.UserDocument
+import com.example.data.model.effectiveAccountStatus
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
 import com.example.ui.components.AppButtonShape
@@ -82,14 +89,16 @@ import com.example.ui.components.AppFieldShape
 import com.example.ui.components.Base64ImagePreviewDialog
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.DropdownField
+import com.example.ui.components.FullProfilePhotoDialog
 import com.example.ui.components.LanguageTogglePill
+import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.matchesMobileQuery
 import com.example.ui.components.tabTransitionSpec
 import com.example.ui.viewmodel.HealthyHomeViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun AdminDashboardScreen(
     viewModel: HealthyHomeViewModel,
@@ -100,6 +109,7 @@ fun AdminDashboardScreen(
     onSignOut: () -> Unit
 ) {
     val s = appStrings()
+    val context = LocalContext.current
 
     val patients by viewModel.allPatients.collectAsStateWithLifecycle()
     val caregivers by viewModel.allCaregivers.collectAsStateWithLifecycle()
@@ -108,16 +118,21 @@ fun AdminDashboardScreen(
     val medicineOrders by viewModel.allMedicineOrders.collectAsStateWithLifecycle()
     val complaints by viewModel.allComplaints.collectAsStateWithLifecycle()
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
+    val wallpapers by viewModel.allWallpapers.collectAsStateWithLifecycle()
+    val wallpaperUploadState by viewModel.wallpaperUploadState.collectAsStateWithLifecycle()
     val companySettings by viewModel.companySettings.collectAsStateWithLifecycle()
     val isBusy by viewModel.busy.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var showWallpaperManagement by rememberSaveable { mutableStateOf(false) }
     var overviewMobileQuery by rememberSaveable { mutableStateOf("") }
     var bookingsSearchQuery by rememberSaveable { mutableStateOf("") }
     var bookingStatusFilter by rememberSaveable { mutableStateOf("ALL") }
     var nurseDocFilter by rememberSaveable { mutableStateOf("ALL") } // ALL, NURSES, PENDING_DOCS, ALL_DOCS
+    var nurseLifecycleFilter by rememberSaveable { mutableStateOf("ACTIVE_LIST") } // ACTIVE_LIST, SUSPENDED, ARCHIVED, DELETED
     var nurseSearchMobile by rememberSaveable { mutableStateOf("") }
     var opsSectionFilter by rememberSaveable { mutableStateOf("ALL") } // ALL, PATIENTS, MEDICINES, COMPLAINTS
+    var patientLifecycleFilter by rememberSaveable { mutableStateOf("ACTIVE_LIST") } // ACTIVE_LIST, SUSPENDED, ARCHIVED, DELETED
     var patientSearchMobile by rememberSaveable { mutableStateOf("") }
 
     var manageBooking by remember { mutableStateOf<ServiceBooking?>(null) }
@@ -127,13 +142,48 @@ fun AdminDashboardScreen(
     var inspectNurse by remember { mutableStateOf<CaregiverProfile?>(null) }
     var previewImagePair by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    // Never exit the app directly on Back press: return to Overview tab first, then ask to exit.
-    BackHandler(enabled = selectedTab != 0) {
+    // Admin Profile Management & Enlarged Photo States
+    var actionPatient by remember { mutableStateOf<PatientProfile?>(null) }
+    var actionNurse by remember { mutableStateOf<CaregiverProfile?>(null) }
+    var editPatient by remember { mutableStateOf<PatientProfile?>(null) }
+    var editNurse by remember { mutableStateOf<CaregiverProfile?>(null) }
+    var lifecycleAction by remember { mutableStateOf<AdminLifecyclePendingAction?>(null) }
+    var messageTarget by remember { mutableStateOf<AdminMessageTarget?>(null) }
+    var fullPhotoPreview by remember { mutableStateOf<QuadPhotoPreview?>(null) }
+
+    // Never exit the app directly on Back press: close Wallpaper Management -> return to Overview tab -> exit dialog.
+    BackHandler(enabled = !showWallpaperManagement && selectedTab != 0) {
         selectedTab = 0
     }
-    ConfirmExitBackHandler(enabled = selectedTab == 0)
+    ConfirmExitBackHandler(enabled = !showWallpaperManagement && selectedTab == 0)
 
-    val verifiedNurses = remember(caregivers) { caregivers.filter { it.verificationStatus == "VERIFIED" } }
+    if (showWallpaperManagement) {
+        AdminWallpaperManagementScreen(
+            wallpapers = wallpapers,
+            uploadState = wallpaperUploadState,
+            isBusy = isBusy,
+            onBack = { showWallpaperManagement = false },
+            onUploadSelected = { uris -> viewModel.adminUploadWallpapers(context, uris) },
+            onReplaceSelected = { wp, uri -> viewModel.adminReplaceWallpaper(context, wp, uri) },
+            onToggleActive = { wp, active -> viewModel.adminToggleWallpaperActive(wp, active) },
+            onMoveUp = { wp -> viewModel.adminMoveWallpaper(wp.id, moveUp = true) },
+            onMoveDown = { wp -> viewModel.adminMoveWallpaper(wp.id, moveUp = false) },
+            onDeleteConfirm = { wp -> viewModel.adminDeleteWallpaper(wp) }
+        )
+        return
+    }
+
+    val verifiedNurses = remember(caregivers) {
+        caregivers.filter {
+            it.verificationStatus == "VERIFIED" && it.effectiveAccountStatus == ProfileAccountStatus.ACTIVE
+        }
+    }
+    val activePatientsCount = remember(patients) {
+        patients.count { it.effectiveAccountStatus !in setOf(ProfileAccountStatus.ARCHIVED, ProfileAccountStatus.DELETED) }
+    }
+    val activeCaregiversCount = remember(caregivers) {
+        caregivers.count { it.effectiveAccountStatus !in setOf(ProfileAccountStatus.ARCHIVED, ProfileAccountStatus.DELETED) }
+    }
 
     // Live KPI Metrics
     val pendingDocsList = remember(documents) {
@@ -236,7 +286,9 @@ fun AdminDashboardScreen(
                             patients = patients,
                             caregivers = caregivers,
                             onSelectPatient = { inspectPatient = it },
-                            onSelectNurse = { inspectNurse = it }
+                            onSelectNurse = { inspectNurse = it },
+                            onLongClickPatient = { actionPatient = it },
+                            onLongClickNurse = { actionNurse = it }
                         )
                     }
 
@@ -253,9 +305,10 @@ fun AdminDashboardScreen(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 AdminKpiTile(
                                     label = s.t("Patient Regs", "मरीज पंजीकरण"),
-                                    value = "${patients.size}",
+                                    value = "$activePatientsCount",
                                     onClick = {
                                         opsSectionFilter = "PATIENTS"
+                                        patientLifecycleFilter = "ACTIVE_LIST"
                                         patientSearchMobile = ""
                                         selectedTab = 3
                                     },
@@ -263,9 +316,10 @@ fun AdminDashboardScreen(
                                 )
                                 AdminKpiTile(
                                     label = s.t("Nurse Regs", "नर्स पंजीकरण"),
-                                    value = "${caregivers.size}",
+                                    value = "$activeCaregiversCount",
                                     onClick = {
                                         nurseDocFilter = "NURSES"
+                                        nurseLifecycleFilter = "ACTIVE_LIST"
                                         nurseSearchMobile = ""
                                         selectedTab = 2
                                     },
@@ -346,6 +400,59 @@ fun AdminDashboardScreen(
                                         selectedTab = 1
                                     },
                                     modifier = Modifier.weight(1f).testTag("kpi_revenue")
+                                )
+                            }
+                        }
+                    }
+
+                    // Wallpaper Management Section Entry Card
+                    item {
+                        Card(
+                            onClick = { showWallpaperManagement = true },
+                            shape = AppCardShape,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_wallpaper_management_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Collections,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(10.dp).size(22.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = s.t("Wallpaper Management", "वॉलपेपर प्रबंधन"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = s.t(
+                                            "${wallpapers.size}/10 uploaded • ${wallpapers.count { it.active }} active",
+                                            "${wallpapers.size}/10 अपलोड • ${wallpapers.count { it.active }} सक्रिय"
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = s.t("Open Wallpaper Management", "वॉलपेपर प्रबंधन खोलें"),
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -560,9 +667,28 @@ fun AdminDashboardScreen(
                 }
 
                 2 -> {
-                    val filteredCaregivers = remember(caregivers, nurseSearchMobile) {
-                        if (nurseSearchMobile.isBlank()) caregivers
-                        else caregivers.filter {
+                    val activeCaregiversList = remember(caregivers) {
+                        caregivers.filter { it.effectiveAccountStatus !in setOf(ProfileAccountStatus.ARCHIVED, ProfileAccountStatus.DELETED) }
+                    }
+                    val suspendedCaregiversCount = remember(caregivers) {
+                        caregivers.count { it.effectiveAccountStatus == ProfileAccountStatus.SUSPENDED }
+                    }
+                    val archivedCaregiversCount = remember(caregivers) {
+                        caregivers.count { it.effectiveAccountStatus == ProfileAccountStatus.ARCHIVED }
+                    }
+                    val deletedCaregiversCount = remember(caregivers) {
+                        caregivers.count { it.effectiveAccountStatus == ProfileAccountStatus.DELETED }
+                    }
+
+                    val filteredCaregivers = remember(caregivers, nurseSearchMobile, nurseLifecycleFilter) {
+                        val byLifecycle = when (nurseLifecycleFilter) {
+                            "SUSPENDED" -> caregivers.filter { it.effectiveAccountStatus == ProfileAccountStatus.SUSPENDED }
+                            "ARCHIVED" -> caregivers.filter { it.effectiveAccountStatus == ProfileAccountStatus.ARCHIVED }
+                            "DELETED" -> caregivers.filter { it.effectiveAccountStatus == ProfileAccountStatus.DELETED }
+                            else -> caregivers.filter { it.effectiveAccountStatus !in setOf(ProfileAccountStatus.ARCHIVED, ProfileAccountStatus.DELETED) }
+                        }
+                        if (nurseSearchMobile.isBlank()) byLifecycle
+                        else byLifecycle.filter {
                             matchesMobileQuery(nurseSearchMobile, it.mobile, it.alternateMobile, it.emergencyContact) ||
                                 it.fullName.contains(nurseSearchMobile, true) ||
                                 it.nurseCode.contains(nurseSearchMobile, true)
@@ -602,7 +728,7 @@ fun AdminDashboardScreen(
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val filters = listOf(
                                     "ALL" to s.t("All", "सभी"),
-                                    "NURSES" to s.t("Nurses (${caregivers.size})", "नर्स (${caregivers.size})"),
+                                    "NURSES" to s.t("Nurses (${activeCaregiversList.size})", "नर्स (${activeCaregiversList.size})"),
                                     "PENDING_DOCS" to s.t("Pending Docs (${pendingDocsList.size})", "लंबित दस्तावेज़ (${pendingDocsList.size})"),
                                     "ALL_DOCS" to s.t("All Docs (${documents.size})", "सभी दस्तावेज़ (${documents.size})")
                                 )
@@ -615,6 +741,26 @@ fun AdminDashboardScreen(
                                     )
                                 }
                             }
+                            if (nurseDocFilter == "ALL" || nurseDocFilter == "NURSES") {
+                                Spacer(Modifier.height(8.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val lifecycleOptions = listOf(
+                                        "ACTIVE_LIST" to s.t("Active (${activeCaregiversList.size})", "सक्रिय (${activeCaregiversList.size})"),
+                                        "SUSPENDED" to s.t("Suspended ($suspendedCaregiversCount)", "निलंबित ($suspendedCaregiversCount)"),
+                                        "ARCHIVED" to s.t("Archived ($archivedCaregiversCount)", "आर्काइव ($archivedCaregiversCount)"),
+                                        "DELETED" to s.t("Deleted ($deletedCaregiversCount)", "हटाए गए ($deletedCaregiversCount)")
+                                    )
+                                    items(lifecycleOptions) { (key, label) ->
+                                        FilterChip(
+                                            selected = nurseLifecycleFilter == key,
+                                            onClick = { nurseLifecycleFilter = key },
+                                            shape = RoundedCornerShape(12.dp),
+                                            label = { Text(label) },
+                                            modifier = Modifier.testTag("nurse_lifecycle_chip_$key")
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         if (nurseDocFilter == "ALL" || nurseDocFilter == "NURSES") {
@@ -622,29 +768,77 @@ fun AdminDashboardScreen(
                                 SectionHeader(
                                     Icons.Default.MedicalServices,
                                     s.t("Registered Nurses (${filteredCaregivers.size})", "पंजीकृत नर्स (${filteredCaregivers.size})"),
-                                    s.t("Tap a card to inspect full profile & documents", "पूरी प्रोफ़ाइल देखने के लिए कार्ड पर टैप करें")
+                                    s.t("Tap to inspect • Long-press or tap ⋮ for Edit/Suspend/Archive/Delete", "टैप कर प्रोफ़ाइल देखें • लॉन्ग-प्रेस या ⋮ से प्रबंधित करें")
                                 )
                             }
                             if (filteredCaregivers.isEmpty()) {
-                                item { EmptyFilterNotice(s.t("No matching nurses found.", "कोई नर्स नहीं मिली।")) }
+                                item { EmptyFilterNotice(s.t("No matching nurses found in this view.", "इस सूची में कोई नर्स नहीं मिली।")) }
                             } else {
                                 items(filteredCaregivers, key = { it.id }) { n ->
-                                    Card(
-                                        onClick = { inspectNurse = n },
+                                    val acctStatus = n.effectiveAccountStatus
+                                    Surface(
                                         shape = AppCardShape,
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.fillMaxWidth()
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (acctStatus == ProfileAccountStatus.SUSPENDED || acctStatus == ProfileAccountStatus.DELETED)
+                                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                            else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .combinedClickable(
+                                                onClick = { inspectNurse = n },
+                                                onLongClick = { actionNurse = n }
+                                            )
+                                            .testTag("admin_nurse_card_${n.id}")
                                     ) {
-                                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                                                Column(Modifier.weight(1f)) {
-                                                    Text("${n.fullName} (${n.nurseCode})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                ProfileAvatar(
+                                                    photoUrl = n.profilePhotoUrl,
+                                                    name = n.fullName,
+                                                    isNurse = true,
+                                                    size = 54.dp,
+                                                    onClick = {
+                                                        fullPhotoPreview = QuadPhotoPreview(
+                                                            title = n.fullName,
+                                                            subtitle = "${n.nurseCode} • ${n.profession}",
+                                                            photoUrl = n.profilePhotoUrl,
+                                                            isNurse = true
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("admin_nurse_thumb_${n.id}")
+                                                )
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text("${n.fullName} (${n.nurseCode})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Text("${n.profession} • ${n.yearsExperience} yrs • ₹${n.expectedSalary}/mo", style = MaterialTheme.typography.bodySmall)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        StatusBadge(n.verificationStatus)
+                                                        if (acctStatus != ProfileAccountStatus.ACTIVE) {
+                                                            StatusBadge(acctStatus)
+                                                        }
+                                                    }
                                                 }
-                                                StatusBadge(n.verificationStatus)
+                                                IconButton(
+                                                    onClick = { actionNurse = n },
+                                                    modifier = Modifier.testTag("admin_nurse_more_${n.id}")
+                                                ) {
+                                                    Icon(Icons.Default.MoreVert, contentDescription = s.t("Profile Actions", "प्रोफ़ाइल विकल्प"))
+                                                }
                                             }
                                             Text("${s.t("Mobile", "मोबाइल")}: ${n.mobile} • ${n.preferredWorkingArea}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                            if (acctStatus != ProfileAccountStatus.ACTIVE && n.statusReason.isNotBlank()) {
+                                                Text(
+                                                    text = "${s.t("Reason", "कारण")}: ${n.statusReason}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            }
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 OutlinedButton(
                                                     onClick = { inspectNurse = n },
@@ -653,12 +847,30 @@ fun AdminDashboardScreen(
                                                 ) {
                                                     Text(s.t("Full Profile", "प्रोफ़ाइल देखें"))
                                                 }
-                                                Button(
-                                                    onClick = { reviewCaregiver = n },
-                                                    shape = AppButtonShape,
-                                                    modifier = Modifier.weight(1f).height(46.dp)
-                                                ) {
-                                                    Text(s.t("Approve / Reject", "समीक्षा करें"))
+                                                if (acctStatus == ProfileAccountStatus.ACTIVE) {
+                                                    Button(
+                                                        onClick = { reviewCaregiver = n },
+                                                        shape = AppButtonShape,
+                                                        modifier = Modifier.weight(1f).height(46.dp)
+                                                    ) {
+                                                        Text(s.t("Approve / Reject", "समीक्षा करें"))
+                                                    }
+                                                } else {
+                                                    FilledTonalButton(
+                                                        onClick = {
+                                                            lifecycleAction = AdminLifecyclePendingAction(
+                                                                nurse = n,
+                                                                targetStatus = ProfileAccountStatus.ACTIVE
+                                                            )
+                                                        },
+                                                        shape = AppButtonShape,
+                                                        modifier = Modifier.weight(1f).height(46.dp)
+                                                    ) {
+                                                        Text(
+                                                            if (acctStatus == ProfileAccountStatus.SUSPENDED) s.t("Unsuspend", "निलंबन हटाएँ")
+                                                            else s.t("Reactivate", "पुनः सक्रिय करें")
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -721,9 +933,28 @@ fun AdminDashboardScreen(
                 }
 
                 3 -> {
-                    val filteredPatients = remember(patients, patientSearchMobile) {
-                        if (patientSearchMobile.isBlank()) patients
-                        else patients.filter {
+                    val activePatientsList = remember(patients) {
+                        patients.filter { it.effectiveAccountStatus !in setOf(ProfileAccountStatus.ARCHIVED, ProfileAccountStatus.DELETED) }
+                    }
+                    val suspendedPatientsCount = remember(patients) {
+                        patients.count { it.effectiveAccountStatus == ProfileAccountStatus.SUSPENDED }
+                    }
+                    val archivedPatientsCount = remember(patients) {
+                        patients.count { it.effectiveAccountStatus == ProfileAccountStatus.ARCHIVED }
+                    }
+                    val deletedPatientsCount = remember(patients) {
+                        patients.count { it.effectiveAccountStatus == ProfileAccountStatus.DELETED }
+                    }
+
+                    val filteredPatients = remember(patients, patientSearchMobile, patientLifecycleFilter) {
+                        val byLifecycle = when (patientLifecycleFilter) {
+                            "SUSPENDED" -> patients.filter { it.effectiveAccountStatus == ProfileAccountStatus.SUSPENDED }
+                            "ARCHIVED" -> patients.filter { it.effectiveAccountStatus == ProfileAccountStatus.ARCHIVED }
+                            "DELETED" -> patients.filter { it.effectiveAccountStatus == ProfileAccountStatus.DELETED }
+                            else -> patients.filter { it.effectiveAccountStatus !in setOf(ProfileAccountStatus.ARCHIVED, ProfileAccountStatus.DELETED) }
+                        }
+                        if (patientSearchMobile.isBlank()) byLifecycle
+                        else byLifecycle.filter {
                             matchesMobileQuery(patientSearchMobile, it.mobile, it.alternateMobile) ||
                                 it.fullName.contains(patientSearchMobile, true) ||
                                 it.patientCode.contains(patientSearchMobile, true)
@@ -757,7 +988,7 @@ fun AdminDashboardScreen(
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val sections = listOf(
                                     "ALL" to s.t("All", "सभी"),
-                                    "PATIENTS" to s.t("Patients (${patients.size})", "मरीज (${patients.size})"),
+                                    "PATIENTS" to s.t("Patients (${activePatientsList.size})", "मरीज (${activePatientsList.size})"),
                                     "MEDICINES" to s.t("Medicine Orders (${medicineOrders.size})", "दवा (${medicineOrders.size})"),
                                     "COMPLAINTS" to s.t("Support (${complaints.size})", "शिकायतें (${complaints.size})")
                                 )
@@ -770,6 +1001,26 @@ fun AdminDashboardScreen(
                                     )
                                 }
                             }
+                            if (opsSectionFilter == "ALL" || opsSectionFilter == "PATIENTS") {
+                                Spacer(Modifier.height(8.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val lifecycleOptions = listOf(
+                                        "ACTIVE_LIST" to s.t("Active (${activePatientsList.size})", "सक्रिय (${activePatientsList.size})"),
+                                        "SUSPENDED" to s.t("Suspended ($suspendedPatientsCount)", "निलंबित ($suspendedPatientsCount)"),
+                                        "ARCHIVED" to s.t("Archived ($archivedPatientsCount)", "आर्काइव ($archivedPatientsCount)"),
+                                        "DELETED" to s.t("Deleted ($deletedPatientsCount)", "हटाए गए ($deletedPatientsCount)")
+                                    )
+                                    items(lifecycleOptions) { (key, label) ->
+                                        FilterChip(
+                                            selected = patientLifecycleFilter == key,
+                                            onClick = { patientLifecycleFilter = key },
+                                            shape = RoundedCornerShape(12.dp),
+                                            label = { Text(label) },
+                                            modifier = Modifier.testTag("patient_lifecycle_chip_$key")
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         if (opsSectionFilter == "ALL" || opsSectionFilter == "PATIENTS") {
@@ -777,33 +1028,102 @@ fun AdminDashboardScreen(
                                 SectionHeader(
                                     Icons.Default.People,
                                     s.t("Registered Patients (${filteredPatients.size})", "पंजीकृत मरीज (${filteredPatients.size})"),
-                                    s.t("Tap any patient to inspect complete profile & bookings", "पूरी प्रोफ़ाइल देखने के लिए मरीज पर टैप करें")
+                                    s.t("Tap to inspect • Long-press or tap ⋮ for Edit/Suspend/Archive/Delete", "टैप कर प्रोफ़ाइल देखें • लॉन्ग-प्रेस या ⋮ से प्रबंधित करें")
                                 )
                             }
                             if (filteredPatients.isEmpty()) {
-                                item { EmptyFilterNotice(s.t("No matching patients found.", "कोई मरीज नहीं मिला।")) }
+                                item { EmptyFilterNotice(s.t("No matching patients found in this view.", "इस सूची में कोई मरीज नहीं मिला।")) }
                             } else {
                                 items(filteredPatients, key = { it.id }) { p ->
-                                    Card(
-                                        onClick = { inspectPatient = p },
+                                    val acctStatus = p.effectiveAccountStatus
+                                    Surface(
                                         shape = AppCardShape,
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                Text("${p.fullName} (${p.patientCode})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                                StatusBadge(p.registrationStatus)
-                                            }
-                                            Text("${p.mobile} • ${p.age}y ${p.gender} • ${p.city}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                                            Text("${s.t("Service", "सेवा")}: ${p.serviceRequired} • ${p.govIdType} (${p.govIdMasked})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            FilledTonalButton(
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (acctStatus == ProfileAccountStatus.SUSPENDED || acctStatus == ProfileAccountStatus.DELETED)
+                                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                            else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .combinedClickable(
                                                 onClick = { inspectPatient = p },
-                                                shape = AppButtonShape,
-                                                modifier = Modifier.fillMaxWidth().height(44.dp)
+                                                onLongClick = { actionPatient = p }
+                                            )
+                                            .testTag("admin_patient_card_${p.id}")
+                                    ) {
+                                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text(s.t("View Complete Profile", "पूरी प्रोफ़ाइल देखें"))
+                                                ProfileAvatar(
+                                                    photoUrl = p.profilePhotoUrl,
+                                                    name = p.fullName,
+                                                    isNurse = false,
+                                                    size = 54.dp,
+                                                    onClick = {
+                                                        fullPhotoPreview = QuadPhotoPreview(
+                                                            title = p.fullName,
+                                                            subtitle = p.patientCode,
+                                                            photoUrl = p.profilePhotoUrl,
+                                                            isNurse = false
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("admin_patient_thumb_${p.id}")
+                                                )
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text("${p.fullName} (${p.patientCode})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text("${p.mobile} • ${p.age}y ${p.gender} • ${p.city}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        StatusBadge(p.registrationStatus)
+                                                        if (acctStatus != ProfileAccountStatus.ACTIVE) {
+                                                            StatusBadge(acctStatus)
+                                                        }
+                                                    }
+                                                }
+                                                IconButton(
+                                                    onClick = { actionPatient = p },
+                                                    modifier = Modifier.testTag("admin_patient_more_${p.id}")
+                                                ) {
+                                                    Icon(Icons.Default.MoreVert, contentDescription = s.t("Profile Actions", "प्रोफ़ाइल विकल्प"))
+                                                }
+                                            }
+                                            Text("${s.t("Service", "सेवा")}: ${p.serviceRequired} • ${p.govIdType} (${p.govIdMasked})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            if (acctStatus != ProfileAccountStatus.ACTIVE && p.statusReason.isNotBlank()) {
+                                                Text(
+                                                    text = "${s.t("Reason", "कारण")}: ${p.statusReason}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                FilledTonalButton(
+                                                    onClick = { inspectPatient = p },
+                                                    shape = AppButtonShape,
+                                                    modifier = Modifier.weight(1f).height(44.dp)
+                                                ) {
+                                                    Text(s.t("View Complete Profile", "पूरी प्रोफ़ाइल देखें"))
+                                                }
+                                                if (acctStatus != ProfileAccountStatus.ACTIVE) {
+                                                    Button(
+                                                        onClick = {
+                                                            lifecycleAction = AdminLifecyclePendingAction(
+                                                                patient = p,
+                                                                targetStatus = ProfileAccountStatus.ACTIVE
+                                                            )
+                                                        },
+                                                        shape = AppButtonShape,
+                                                        modifier = Modifier.height(44.dp)
+                                                    ) {
+                                                        Text(
+                                                            if (acctStatus == ProfileAccountStatus.SUSPENDED) s.t("Unsuspend", "निलंबन हटाएँ")
+                                                            else s.t("Reactivate", "पुनः सक्रिय करें")
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -912,6 +1232,50 @@ fun AdminDashboardScreen(
                         item { OutlinedTextField(upiId, { upiId = it }, label = { Text("Official UPI ID") }, singleLine = true, shape = AppFieldShape, modifier = Modifier.fillMaxWidth().testTag("admin_upi_input")) }
                         item { OutlinedTextField(upiPayee, { upiPayee = it }, label = { Text("UPI Payee Name") }, singleLine = true, shape = AppFieldShape, modifier = Modifier.fillMaxWidth()) }
                         item {
+                            Card(
+                                onClick = { showWallpaperManagement = true },
+                                shape = AppCardShape,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_open_wallpaper_management_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Collections,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = s.t("Wallpaper Management", "वॉलपेपर प्रबंधन"),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = s.t(
+                                                "Upload, preview, replace, reorder or delete portal wallpapers (${wallpapers.size}/10)",
+                                                "वॉलपेपर अपलोड, प्रीव्यू, बदलें, क्रम बदलें या हटाएँ (${wallpapers.size}/10)"
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                        item {
                             ElevatedCard(shape = AppCardShape, modifier = Modifier.fillMaxWidth()) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -968,7 +1332,11 @@ fun AdminDashboardScreen(
             onDismiss = { inspectPatient = null },
             onPreviewDocument = { title, b64 -> previewImagePair = title to b64 },
             onVerifyDocument = { doc -> reviewDoc = doc },
-            onManageBooking = { bk -> manageBooking = bk }
+            onManageBooking = { bk -> manageBooking = bk },
+            onEnlargePhoto = { title, sub, url, isNurse ->
+                fullPhotoPreview = QuadPhotoPreview(title, sub, url, isNurse)
+            },
+            onOpenActions = { p -> actionPatient = p }
         )
     }
 
@@ -981,7 +1349,11 @@ fun AdminDashboardScreen(
             onDismiss = { inspectNurse = null },
             onPreviewDocument = { title, b64 -> previewImagePair = title to b64 },
             onVerifyDocument = { doc -> reviewDoc = doc },
-            onReviewNurse = { n -> reviewCaregiver = n }
+            onReviewNurse = { n -> reviewCaregiver = n },
+            onEnlargePhoto = { title, sub, url, isNurse ->
+                fullPhotoPreview = QuadPhotoPreview(title, sub, url, isNurse)
+            },
+            onOpenActions = { n -> actionNurse = n }
         )
     }
 
@@ -1134,7 +1506,162 @@ fun AdminDashboardScreen(
     previewImagePair?.let { (title, b64) ->
         Base64ImagePreviewDialog(title = title, subtitle = "Secure Admin Preview", base64 = b64, onDismiss = { previewImagePair = null })
     }
+
+    // Admin Long-Press / Action Menu for Patient
+    actionPatient?.let { patient ->
+        val acctStatus = patient.effectiveAccountStatus
+        AdminProfileActionDialog(
+            name = patient.fullName,
+            code = patient.patientCode,
+            mobile = patient.mobile,
+            photoUrl = patient.profilePhotoUrl,
+            accountStatus = acctStatus,
+            isNurse = false,
+            onDismiss = { actionPatient = null },
+            onViewPhoto = {
+                fullPhotoPreview = QuadPhotoPreview(patient.fullName, patient.patientCode, patient.profilePhotoUrl, false)
+            },
+            onEditProfile = {
+                actionPatient = null
+                editPatient = patient
+            },
+            onMessage = {
+                actionPatient = null
+                messageTarget = AdminMessageTarget(patient.fullName, patient.patientCode, patient.mobile, patient.profilePhotoUrl, false)
+            },
+            onToggleSuspend = {
+                actionPatient = null
+                val nextStatus = if (acctStatus == ProfileAccountStatus.SUSPENDED) ProfileAccountStatus.ACTIVE else ProfileAccountStatus.SUSPENDED
+                lifecycleAction = AdminLifecyclePendingAction(patient = patient, targetStatus = nextStatus)
+            },
+            onToggleArchive = {
+                actionPatient = null
+                val nextStatus = if (acctStatus == ProfileAccountStatus.ARCHIVED) ProfileAccountStatus.ACTIVE else ProfileAccountStatus.ARCHIVED
+                lifecycleAction = AdminLifecyclePendingAction(patient = patient, targetStatus = nextStatus)
+            },
+            onDeleteOrRestore = {
+                actionPatient = null
+                val nextStatus = if (acctStatus == ProfileAccountStatus.DELETED) ProfileAccountStatus.ACTIVE else ProfileAccountStatus.DELETED
+                lifecycleAction = AdminLifecyclePendingAction(patient = patient, targetStatus = nextStatus)
+            }
+        )
+    }
+
+    // Admin Long-Press / Action Menu for Nurse
+    actionNurse?.let { nurse ->
+        val acctStatus = nurse.effectiveAccountStatus
+        AdminProfileActionDialog(
+            name = nurse.fullName,
+            code = nurse.nurseCode,
+            mobile = nurse.mobile,
+            photoUrl = nurse.profilePhotoUrl,
+            accountStatus = acctStatus,
+            isNurse = true,
+            onDismiss = { actionNurse = null },
+            onViewPhoto = {
+                fullPhotoPreview = QuadPhotoPreview(nurse.fullName, "${nurse.nurseCode} • ${nurse.profession}", nurse.profilePhotoUrl, true)
+            },
+            onEditProfile = {
+                actionNurse = null
+                editNurse = nurse
+            },
+            onMessage = {
+                actionNurse = null
+                messageTarget = AdminMessageTarget(nurse.fullName, nurse.nurseCode, nurse.mobile, nurse.profilePhotoUrl, true)
+            },
+            onToggleSuspend = {
+                actionNurse = null
+                val nextStatus = if (acctStatus == ProfileAccountStatus.SUSPENDED) ProfileAccountStatus.ACTIVE else ProfileAccountStatus.SUSPENDED
+                lifecycleAction = AdminLifecyclePendingAction(nurse = nurse, targetStatus = nextStatus)
+            },
+            onToggleArchive = {
+                actionNurse = null
+                val nextStatus = if (acctStatus == ProfileAccountStatus.ARCHIVED) ProfileAccountStatus.ACTIVE else ProfileAccountStatus.ARCHIVED
+                lifecycleAction = AdminLifecyclePendingAction(nurse = nurse, targetStatus = nextStatus)
+            },
+            onDeleteOrRestore = {
+                actionNurse = null
+                val nextStatus = if (acctStatus == ProfileAccountStatus.DELETED) ProfileAccountStatus.ACTIVE else ProfileAccountStatus.DELETED
+                lifecycleAction = AdminLifecyclePendingAction(nurse = nurse, targetStatus = nextStatus)
+            }
+        )
+    }
+
+    // Admin Edit Patient Dialog
+    editPatient?.let { p ->
+        AdminEditPatientDialog(
+            patient = p,
+            isBusy = isBusy,
+            onDismiss = { editPatient = null },
+            onSave = { name, age, gender, mob, alt, addr, city, dist, st, pin, svc, cond, shift, instr ->
+                viewModel.adminEditPatient(
+                    p, name, age, gender, mob, alt, addr, city, dist, st, pin, svc, cond, shift, instr
+                ) { editPatient = null }
+            }
+        )
+    }
+
+    // Admin Edit Nurse Dialog
+    editNurse?.let { n ->
+        AdminEditNurseDialog(
+            nurse = n,
+            isBusy = isBusy,
+            onDismiss = { editNurse = null },
+            onSave = { name, father, mob, alt, emerg, addr, city, dist, st, pin, prof, council, exp, area, sal, daily, shift ->
+                viewModel.adminEditCaregiver(
+                    n, name, father, mob, alt, emerg, addr, city, dist, st, pin, prof, council, exp, area, sal, daily, shift
+                ) { editNurse = null }
+            }
+        )
+    }
+
+    // Admin Lifecycle Confirmation Dialog (Suspend / Unsuspend / Archive / Reactivate / Soft Delete)
+    lifecycleAction?.let { pending ->
+        AdminLifecycleConfirmDialog(
+            action = pending,
+            isBusy = isBusy,
+            onDismiss = { lifecycleAction = null },
+            onConfirm = { reason ->
+                pending.patient?.let { pt ->
+                    viewModel.adminChangePatientStatus(pt, pending.targetStatus, reason) {
+                        lifecycleAction = null
+                    }
+                }
+                pending.nurse?.let { nr ->
+                    viewModel.adminChangeCaregiverStatus(nr, pending.targetStatus, reason) {
+                        lifecycleAction = null
+                    }
+                }
+            }
+        )
+    }
+
+    // Admin Internal Messenger UI Entry Point Dialog
+    messageTarget?.let { target ->
+        AdminMessageEntryDialog(
+            target = target,
+            onDismiss = { messageTarget = null }
+        )
+    }
+
+    // Admin Full Profile Photo Viewer Dialog
+    fullPhotoPreview?.let { preview ->
+        FullProfilePhotoDialog(
+            title = preview.title,
+            subtitle = preview.subtitle,
+            photoUrl = preview.photoUrl,
+            isNurse = preview.isNurse,
+            onDismiss = { fullPhotoPreview = null }
+        )
+    }
 }
+
+private data class QuadPhotoPreview(
+    val title: String,
+    val subtitle: String,
+    val photoUrl: String,
+    val isNurse: Boolean
+)
 
 @Composable
 private fun AdminKpiTile(

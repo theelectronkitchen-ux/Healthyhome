@@ -366,6 +366,52 @@ object ValidationUtils {
 
 // --- FIRESTORE DATA MODELS (1:1 Parity with firestore.rules & firebase-blueprint.json) ---
 
+object ProfileAccountStatus {
+    const val ACTIVE = "ACTIVE"
+    const val SUSPENDED = "SUSPENDED"
+    const val ARCHIVED = "ARCHIVED"
+    const val DELETED = "DELETED"
+
+    val all = setOf(ACTIVE, SUSPENDED, ARCHIVED, DELETED)
+}
+
+object ProfilePictureConstraints {
+    val ALLOWED_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png")
+    val ALLOWED_EXTENSIONS = setOf("jpg", "jpeg", "png")
+    const val MAX_IMAGE_BYTES = 5L * 1024L * 1024L // 5 MB
+    const val OUTPUT_DIMENSION_PX = 512
+}
+
+data class PendingProfilePhotoDraft(
+    val bytes: ByteArray,
+    val mimeType: String,
+    val extension: String,
+    val fileName: String
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PendingProfilePhotoDraft) return false
+        return bytes.contentEquals(other.bytes) &&
+            mimeType == other.mimeType &&
+            extension == other.extension &&
+            fileName == other.fileName
+    }
+
+    override fun hashCode(): Int {
+        var result = bytes.contentHashCode()
+        result = 31 * result + mimeType.hashCode()
+        result = 31 * result + extension.hashCode()
+        result = 31 * result + fileName.hashCode()
+        return result
+    }
+}
+
+data class ProfilePhotoUploadState(
+    val inProgress: Boolean = false,
+    val progress: Float = 0f,
+    val statusLabel: String = ""
+)
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -378,6 +424,12 @@ data class UserProfile(
     val preferredLanguage: String = "en",
     val publicCode: String = "",
     val registrationComplete: Boolean = false,
+    val profilePhotoUrl: String = "",
+    val profilePhotoStoragePath: String = "",
+    val accountStatus: String = ProfileAccountStatus.ACTIVE,
+    val statusReason: String = "",
+    val statusUpdatedByEmail: String = "",
+    val statusUpdatedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -411,6 +463,12 @@ data class PatientProfile(
     val govIdHash: String = "",
     val consentAccepted: Boolean = false,
     val registrationStatus: String = "REGISTERED",
+    val profilePhotoUrl: String = "",
+    val profilePhotoStoragePath: String = "",
+    val accountStatus: String = ProfileAccountStatus.ACTIVE,
+    val statusReason: String = "",
+    val statusUpdatedByEmail: String = "",
+    val statusUpdatedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -451,9 +509,28 @@ data class CaregiverProfile(
     val availableForDuty: Boolean = false,
     val dailySalaryRate: Long = 800L,
     val suspended: Boolean = false,
+    val profilePhotoUrl: String = "",
+    val profilePhotoStoragePath: String = "",
+    val accountStatus: String = ProfileAccountStatus.ACTIVE,
+    val statusReason: String = "",
+    val statusUpdatedByEmail: String = "",
+    val statusUpdatedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+val UserProfile.effectiveAccountStatus: String
+    get() = accountStatus.takeIf { it in ProfileAccountStatus.all } ?: ProfileAccountStatus.ACTIVE
+
+val PatientProfile.effectiveAccountStatus: String
+    get() = accountStatus.takeIf { it in ProfileAccountStatus.all } ?: ProfileAccountStatus.ACTIVE
+
+val CaregiverProfile.effectiveAccountStatus: String
+    get() = when {
+        accountStatus in ProfileAccountStatus.all && accountStatus != ProfileAccountStatus.ACTIVE -> accountStatus
+        suspended -> ProfileAccountStatus.SUSPENDED
+        else -> ProfileAccountStatus.ACTIVE
+    }
 
 @Keep
 @IgnoreExtraProperties
@@ -771,5 +848,36 @@ data class NurseMatchSuggestion(
     val activeAssignmentsCount: Int,
     val reasons: List<String>
 )
+
+object WallpaperConstraints {
+    const val MIN_RECOMMENDED = 5
+    const val MAX_WALLPAPERS = 10
+    const val MAX_IMAGE_BYTES = 10L * 1024L * 1024L // 10 MB
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AppWallpaper(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val imageUrl: String = "",
+    val storagePath: String = "",
+    val fileName: String = "",
+    val fileSizeBytes: Long = 0L,
+    val sortOrder: Long = 0L,
+    val active: Boolean = true,
+    val uploadedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class WallpaperUploadState(
+    val inProgress: Boolean = false,
+    val progress: Float = 0f,
+    val statusLabel: String = "",
+    val currentIndex: Int = 0,
+    val totalCount: Int = 0
+)
+
 
 

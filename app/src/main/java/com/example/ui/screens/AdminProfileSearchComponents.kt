@@ -3,6 +3,8 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,8 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MedicalServices
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
@@ -51,12 +52,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CaregiverProfile
 import com.example.data.model.PatientProfile
+import com.example.data.model.ProfileAccountStatus
 import com.example.data.model.ServiceBooking
 import com.example.data.model.UserDocument
+import com.example.data.model.effectiveAccountStatus
 import com.example.i18n.appStrings
 import com.example.ui.components.AppButtonShape
 import com.example.ui.components.AppCardShape
 import com.example.ui.components.AppFieldShape
+import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.matchesMobileQuery
 
@@ -68,6 +72,8 @@ fun AdminMobileSearchCard(
     caregivers: List<CaregiverProfile>,
     onSelectPatient: (PatientProfile) -> Unit,
     onSelectNurse: (CaregiverProfile) -> Unit,
+    onLongClickPatient: (PatientProfile) -> Unit = {},
+    onLongClickNurse: (CaregiverProfile) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = appStrings()
@@ -174,29 +180,35 @@ fun AdminMobileSearchCard(
                     )
 
                     matchedPatients.take(8).forEach { patient ->
+                        val acctStatus = patient.effectiveAccountStatus
                         ProfileLookupMatchRow(
                             roleLabel = s.t("PATIENT", "मरीज"),
                             isNurse = false,
+                            photoUrl = patient.profilePhotoUrl,
                             name = patient.fullName,
                             code = patient.patientCode,
                             mobile = patient.mobile,
                             subtitle = "${patient.age}y ${patient.gender} • ${patient.city}",
-                            status = patient.registrationStatus,
+                            status = if (acctStatus != ProfileAccountStatus.ACTIVE) acctStatus else patient.registrationStatus,
                             onClick = { onSelectPatient(patient) },
+                            onLongClick = { onLongClickPatient(patient) },
                             testTag = "mobile_match_patient_${patient.id}"
                         )
                     }
 
                     matchedNurses.take(8).forEach { nurse ->
+                        val acctStatus = nurse.effectiveAccountStatus
                         ProfileLookupMatchRow(
                             roleLabel = s.t("NURSE", "नर्स"),
                             isNurse = true,
+                            photoUrl = nurse.profilePhotoUrl,
                             name = nurse.fullName,
                             code = nurse.nurseCode,
                             mobile = nurse.mobile,
                             subtitle = "${nurse.profession} • ${nurse.yearsExperience} yrs • ${nurse.preferredWorkingArea}",
-                            status = nurse.verificationStatus,
+                            status = if (acctStatus != ProfileAccountStatus.ACTIVE) acctStatus else nurse.verificationStatus,
                             onClick = { onSelectNurse(nurse) },
+                            onLongClick = { onLongClickNurse(nurse) },
                             testTag = "mobile_match_nurse_${nurse.id}"
                         )
                     }
@@ -206,25 +218,31 @@ fun AdminMobileSearchCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ProfileLookupMatchRow(
     roleLabel: String,
     isNurse: Boolean,
+    photoUrl: String,
     name: String,
     code: String,
     mobile: String,
     subtitle: String,
     status: String,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     testTag: String
 ) {
     Surface(
-        onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .testTag(testTag)
     ) {
         Row(
@@ -234,19 +252,12 @@ private fun ProfileLookupMatchRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (isNurse) MaterialTheme.colorScheme.secondaryContainer
-                else MaterialTheme.colorScheme.primaryContainer
-            ) {
-                Icon(
-                    imageVector = if (isNurse) Icons.Default.MedicalServices else Icons.Default.Person,
-                    contentDescription = roleLabel,
-                    tint = if (isNurse) MaterialTheme.colorScheme.onSecondaryContainer
-                    else MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(8.dp).size(20.dp)
-                )
-            }
+            ProfileAvatar(
+                photoUrl = photoUrl,
+                name = name,
+                isNurse = isNurse,
+                size = 46.dp
+            )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -299,10 +310,13 @@ fun AdminPatientProfileDialog(
     onDismiss: () -> Unit,
     onPreviewDocument: (String, String) -> Unit,
     onVerifyDocument: (UserDocument) -> Unit,
-    onManageBooking: (ServiceBooking) -> Unit
+    onManageBooking: (ServiceBooking) -> Unit,
+    onEnlargePhoto: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onOpenActions: ((PatientProfile) -> Unit)? = null
 ) {
     val s = appStrings()
     val context = LocalContext.current
+    val acctStatus = patient.effectiveAccountStatus
 
     val linkedDocs = remember(patient, allDocuments) {
         allDocuments.filter {
@@ -320,24 +334,40 @@ fun AdminPatientProfileDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(22.dp),
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ProfileAvatar(
+                    photoUrl = patient.profilePhotoUrl,
+                    name = patient.fullName,
+                    isNurse = false,
+                    size = 72.dp,
+                    onClick = {
+                        onEnlargePhoto(patient.fullName, patient.patientCode, patient.profilePhotoUrl, false)
+                    },
+                    modifier = Modifier.testTag("admin_patient_dialog_avatar")
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = patient.fullName,
                         style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.weight(1f)
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    StatusBadge(patient.registrationStatus)
+                    Text(
+                        text = "${s.t("Patient ID", "मरीज आईडी")}: ${patient.patientCode}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StatusBadge(patient.registrationStatus)
+                        if (acctStatus != ProfileAccountStatus.ACTIVE) {
+                            StatusBadge(acctStatus)
+                        }
+                    }
                 }
-                Text(
-                    text = "${s.t("Patient ID", "मरीज आईडी")}: ${patient.patientCode}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
             }
         },
         text = {
@@ -345,6 +375,34 @@ fun AdminPatientProfileDialog(
                 modifier = Modifier.heightIn(max = 430.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (acctStatus != ProfileAccountStatus.ACTIVE) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = s.t("Profile Status: $acctStatus", "प्रोफ़ाइल स्थिति: $acctStatus"),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (patient.statusReason.isNotBlank()) {
+                                    Text(patient.statusReason, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (patient.statusUpdatedByEmail.isNotBlank()) {
+                                    Text(
+                                        text = "${s.t("Updated by", "अपडेट किया")}: ${patient.statusUpdatedByEmail}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 item {
                     ProfileDetailCard(title = s.t("Contact & Personal Info", "संपर्क एवं व्यक्तिगत जानकारी")) {
                         ProfileInfoLine(s.t("Mobile", "मोबाइल"), patient.mobile)
@@ -462,8 +520,29 @@ fun AdminPatientProfileDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onDismiss, shape = AppButtonShape) {
-                Text(s.close)
+            if (onOpenActions != null) {
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onOpenActions(patient)
+                    },
+                    shape = AppButtonShape
+                ) {
+                    Icon(Icons.Default.ManageAccounts, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(s.t("Manage Profile", "प्रबंधित करें"))
+                }
+            } else {
+                Button(onClick = onDismiss, shape = AppButtonShape) {
+                    Text(s.close)
+                }
+            }
+        },
+        dismissButton = {
+            if (onOpenActions != null) {
+                TextButton(onClick = onDismiss) {
+                    Text(s.close)
+                }
             }
         }
     )
@@ -477,10 +556,13 @@ fun AdminNurseProfileDialog(
     onDismiss: () -> Unit,
     onPreviewDocument: (String, String) -> Unit,
     onVerifyDocument: (UserDocument) -> Unit,
-    onReviewNurse: (CaregiverProfile) -> Unit
+    onReviewNurse: (CaregiverProfile) -> Unit,
+    onEnlargePhoto: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onOpenActions: ((CaregiverProfile) -> Unit)? = null
 ) {
     val s = appStrings()
     val context = LocalContext.current
+    val acctStatus = nurse.effectiveAccountStatus
 
     val linkedDocs = remember(nurse, allDocuments) {
         allDocuments.filter {
@@ -496,24 +578,40 @@ fun AdminNurseProfileDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(22.dp),
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ProfileAvatar(
+                    photoUrl = nurse.profilePhotoUrl,
+                    name = nurse.fullName,
+                    isNurse = true,
+                    size = 72.dp,
+                    onClick = {
+                        onEnlargePhoto(nurse.fullName, "${nurse.nurseCode} • ${nurse.profession}", nurse.profilePhotoUrl, true)
+                    },
+                    modifier = Modifier.testTag("admin_nurse_dialog_avatar")
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = nurse.fullName,
                         style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.weight(1f)
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    StatusBadge(nurse.verificationStatus)
+                    Text(
+                        text = "${nurse.nurseCode} • ${nurse.profession}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StatusBadge(nurse.verificationStatus)
+                        if (acctStatus != ProfileAccountStatus.ACTIVE) {
+                            StatusBadge(acctStatus)
+                        }
+                    }
                 }
-                Text(
-                    text = "${nurse.nurseCode} • ${nurse.profession}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
             }
         },
         text = {
@@ -521,6 +619,34 @@ fun AdminNurseProfileDialog(
                 modifier = Modifier.heightIn(max = 430.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (acctStatus != ProfileAccountStatus.ACTIVE) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = s.t("Profile Status: $acctStatus", "प्रोफ़ाइल स्थिति: $acctStatus"),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (nurse.statusReason.isNotBlank()) {
+                                    Text(nurse.statusReason, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (nurse.statusUpdatedByEmail.isNotBlank()) {
+                                    Text(
+                                        text = "${s.t("Updated by", "अपडेट किया")}: ${nurse.statusUpdatedByEmail}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 item {
                     ProfileDetailCard(title = s.t("Contact & Identity", "संपर्क एवं पहचान")) {
                         ProfileInfoLine(s.t("Mobile", "मोबाइल"), nurse.mobile)
@@ -644,14 +770,29 @@ fun AdminNurseProfileDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    onDismiss()
-                    onReviewNurse(nurse)
-                },
-                shape = AppButtonShape
-            ) {
-                Text(s.t("Approve / Reject", "स्वीकृत / अस्वीकृत"))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (onOpenActions != null) {
+                    FilledTonalButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenActions(nurse)
+                        },
+                        shape = AppButtonShape
+                    ) {
+                        Icon(Icons.Default.ManageAccounts, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(s.t("Actions", "प्रबंधन"))
+                    }
+                }
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onReviewNurse(nurse)
+                    },
+                    shape = AppButtonShape
+                ) {
+                    Text(s.t("Approve / Reject", "समीक्षा"))
+                }
             }
         },
         dismissButton = {

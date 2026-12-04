@@ -50,6 +50,20 @@ service cloud.firestore {
       return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
     }
 
+    function isOptionalPhotoUrl(data, field) {
+      return !(field in data) || data[field] == null || data[field] == '' ||
+             (data[field] is string && data[field].size() <= 1000 && data[field].matches('^https://.*'));
+    }
+
+    function isOptionalAccountStatus(data) {
+      return !('accountStatus' in data) || data.accountStatus == null ||
+             data.accountStatus in ['ACTIVE', 'SUSPENDED', 'ARCHIVED', 'DELETED'];
+    }
+
+    function isOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] == null || isValidTimestamp(data[field]);
+    }
+
     // 3. ENTITY VALIDATION BLUEPRINTS
 
     function isValidAdminUser(data) {
@@ -67,6 +81,12 @@ service cloud.firestore {
              data.preferredLanguage in ['en', 'hi'] &&
              isOptionalString(data, 'publicCode', 40) &&
              data.registrationComplete is bool &&
+             isOptionalPhotoUrl(data, 'profilePhotoUrl') &&
+             isOptionalString(data, 'profilePhotoStoragePath', 300) &&
+             isOptionalAccountStatus(data) &&
+             isOptionalString(data, 'statusReason', 500) &&
+             isOptionalString(data, 'statusUpdatedByEmail', 160) &&
+             isOptionalTimestamp(data, 'statusUpdatedAt') &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -97,6 +117,12 @@ service cloud.firestore {
              data.govIdHash is string && data.govIdHash.size() >= 16 && data.govIdHash.size() <= 128 &&
              data.consentAccepted == true &&
              data.registrationStatus in ['REGISTERED', 'VERIFIED'] &&
+             isOptionalPhotoUrl(data, 'profilePhotoUrl') &&
+             isOptionalString(data, 'profilePhotoStoragePath', 300) &&
+             isOptionalAccountStatus(data) &&
+             isOptionalString(data, 'statusReason', 500) &&
+             isOptionalString(data, 'statusUpdatedByEmail', 160) &&
+             isOptionalTimestamp(data, 'statusUpdatedAt') &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -133,6 +159,14 @@ service cloud.firestore {
              data.verificationStatus in ['PENDING', 'UNDER_REVIEW', 'VERIFIED', 'REJECTED'] &&
              isOptionalString(data, 'adminRemarks', 500) &&
              data.availableForDuty is bool &&
+             (!('dailySalaryRate' in data) || data.dailySalaryRate == null || (data.dailySalaryRate is int && data.dailySalaryRate >= 0 && data.dailySalaryRate <= 100000)) &&
+             (!('suspended' in data) || data.suspended == null || data.suspended is bool) &&
+             isOptionalPhotoUrl(data, 'profilePhotoUrl') &&
+             isOptionalString(data, 'profilePhotoStoragePath', 300) &&
+             isOptionalAccountStatus(data) &&
+             isOptionalString(data, 'statusReason', 500) &&
+             isOptionalString(data, 'statusUpdatedByEmail', 160) &&
+             isOptionalTimestamp(data, 'statusUpdatedAt') &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -261,6 +295,20 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidWallpaper(data) {
+      return data.title is string && data.title.size() <= 120 &&
+             data.imageUrl is string && data.imageUrl.size() >= 8 && data.imageUrl.size() <= 1000 &&
+             data.imageUrl.matches('^https://.*') &&
+             data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 300 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+             data.fileSizeBytes is int && data.fileSizeBytes > 0 && data.fileSizeBytes <= 10485760 &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100 &&
+             data.active is bool &&
+             data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // 4. COLLECTION RULES
 
     match /admins/{adminUid} {
@@ -279,8 +327,9 @@ service cloud.firestore {
                        isValidId(userId) &&
                        isOwner(userId) &&
                        incoming().userId == request.auth.uid &&
+                       (!('accountStatus' in incoming()) || incoming().accountStatus == 'ACTIVE') &&
                        incoming().keys().hasAll(['userId', 'role', 'displayName', 'email', 'preferredLanguage', 'registrationComplete', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'role', 'displayName', 'email', 'phone', 'preferredLanguage', 'publicCode', 'registrationComplete', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'role', 'displayName', 'email', 'phone', 'preferredLanguage', 'publicCode', 'registrationComplete', 'profilePhotoUrl', 'profilePhotoStoragePath', 'accountStatus', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
@@ -290,7 +339,7 @@ service cloud.firestore {
                          isAdmin() || (
                            isOwner(userId) &&
                            incoming().role == existing().role &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'preferredLanguage', 'publicCode', 'registrationComplete', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'preferredLanguage', 'publicCode', 'registrationComplete', 'profilePhotoUrl', 'profilePhotoStoragePath', 'updatedAt'])
                          )
                        );
       allow delete: if isSignedIn() && isValidId(userId) && isAdmin();
@@ -303,8 +352,9 @@ service cloud.firestore {
                        isValidId(patientId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().registrationStatus == 'REGISTERED' &&
+                       (!('accountStatus' in incoming()) || incoming().accountStatus == 'ACTIVE') &&
                        incoming().keys().hasAll(['userId', 'patientCode', 'fullName', 'age', 'gender', 'mobile', 'completeAddress', 'country', 'state', 'district', 'city', 'pinCode', 'serviceRequired', 'govIdType', 'govIdMasked', 'govIdHash', 'consentAccepted', 'registrationStatus', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'patientCode', 'fullName', 'age', 'gender', 'mobile', 'alternateMobile', 'completeAddress', 'country', 'state', 'district', 'city', 'pinCode', 'mapsLink', 'serviceRequired', 'medicalCondition', 'preferredStartDate', 'shiftPreference', 'preferredLanguage', 'additionalInstructions', 'govIdType', 'govIdMasked', 'govIdHash', 'consentAccepted', 'registrationStatus', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'patientCode', 'fullName', 'age', 'gender', 'mobile', 'alternateMobile', 'completeAddress', 'country', 'state', 'district', 'city', 'pinCode', 'mapsLink', 'serviceRequired', 'medicalCondition', 'preferredStartDate', 'shiftPreference', 'preferredLanguage', 'additionalInstructions', 'govIdType', 'govIdMasked', 'govIdHash', 'consentAccepted', 'registrationStatus', 'profilePhotoUrl', 'profilePhotoStoragePath', 'accountStatus', 'createdAt', 'updatedAt']) &&
                        isValidPatientProfile(incoming());
       allow update: if isSignedIn() &&
                        isValidId(patientId) &&
@@ -315,7 +365,7 @@ service cloud.firestore {
                          isAdmin() || (
                            existing().userId == request.auth.uid &&
                            incoming().registrationStatus == existing().registrationStatus &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'age', 'gender', 'mobile', 'alternateMobile', 'completeAddress', 'country', 'state', 'district', 'city', 'pinCode', 'mapsLink', 'serviceRequired', 'medicalCondition', 'preferredStartDate', 'shiftPreference', 'preferredLanguage', 'additionalInstructions', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'age', 'gender', 'mobile', 'alternateMobile', 'completeAddress', 'country', 'state', 'district', 'city', 'pinCode', 'mapsLink', 'serviceRequired', 'medicalCondition', 'preferredStartDate', 'shiftPreference', 'preferredLanguage', 'additionalInstructions', 'profilePhotoUrl', 'profilePhotoStoragePath', 'updatedAt'])
                          )
                        );
       allow delete: if isSignedIn() && isValidId(patientId) && (existing().userId == request.auth.uid || isAdmin());
@@ -330,8 +380,9 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        incoming().verificationStatus == 'PENDING' &&
                        incoming().availableForDuty == false &&
+                       (!('accountStatus' in incoming()) || incoming().accountStatus == 'ACTIVE') &&
                        incoming().keys().hasAll(['userId', 'nurseCode', 'fullName', 'fatherName', 'dateOfBirth', 'gender', 'mobile', 'completeAddress', 'profession', 'yearsExperience', 'languagesKnown', 'preferredWorkingArea', 'expectedSalary', 'preferredShift', 'country', 'state', 'district', 'city', 'pinCode', 'govIdType', 'govIdMasked', 'govIdHash', 'consentAccepted', 'verificationStatus', 'availableForDuty', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'nurseCode', 'fullName', 'fatherName', 'dateOfBirth', 'gender', 'mobile', 'alternateMobile', 'emergencyContact', 'completeAddress', 'profession', 'councilRegNumber', 'yearsExperience', 'languagesKnown', 'preferredWorkingArea', 'expectedSalary', 'preferredShift', 'country', 'state', 'district', 'city', 'pinCode', 'mapsLink', 'govIdType', 'govIdMasked', 'govIdHash', 'consentAccepted', 'verificationStatus', 'adminRemarks', 'availableForDuty', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'nurseCode', 'fullName', 'fatherName', 'dateOfBirth', 'gender', 'mobile', 'alternateMobile', 'emergencyContact', 'completeAddress', 'profession', 'councilRegNumber', 'yearsExperience', 'languagesKnown', 'preferredWorkingArea', 'expectedSalary', 'preferredShift', 'country', 'state', 'district', 'city', 'pinCode', 'mapsLink', 'govIdType', 'govIdMasked', 'govIdHash', 'consentAccepted', 'verificationStatus', 'adminRemarks', 'availableForDuty', 'profilePhotoUrl', 'profilePhotoStoragePath', 'accountStatus', 'createdAt', 'updatedAt']) &&
                        isValidCaregiverProfile(incoming());
       allow update: if isSignedIn() &&
                        isValidId(nurseId) &&
@@ -348,11 +399,11 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly(['availableForDuty', 'updatedAt'])
                          ) ||
                          (
-                           // Action: Nurse edits own profile without self-verifying
+                           // Action: Nurse edits own profile or updates own profile picture without self-verifying
                            isOwner(nurseId) &&
                            incoming().verificationStatus == existing().verificationStatus &&
                            incoming().availableForDuty == existing().availableForDuty &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'fatherName', 'dateOfBirth', 'gender', 'mobile', 'alternateMobile', 'emergencyContact', 'completeAddress', 'profession', 'councilRegNumber', 'yearsExperience', 'languagesKnown', 'preferredWorkingArea', 'expectedSalary', 'preferredShift', 'country', 'state', 'district', 'city', 'pinCode', 'mapsLink', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'fatherName', 'dateOfBirth', 'gender', 'mobile', 'alternateMobile', 'emergencyContact', 'completeAddress', 'profession', 'councilRegNumber', 'yearsExperience', 'languagesKnown', 'preferredWorkingArea', 'expectedSalary', 'preferredShift', 'country', 'state', 'district', 'city', 'pinCode', 'mapsLink', 'profilePhotoUrl', 'profilePhotoStoragePath', 'updatedAt'])
                          )
                        );
       allow delete: if isSignedIn() && isValidId(nurseId) && isAdmin();
@@ -561,6 +612,27 @@ service cloud.firestore {
                                incoming().keys().hasOnly(['companyName', 'tagline', 'address', 'phone', 'email', 'website', 'upiId', 'upiPayeeName', 'updatedAt']) &&
                                isValidCompanySettings(incoming());
       allow delete: if false;
+    }
+
+    match /wallpapers/{wallpaperId} {
+      allow get: if isSignedIn() && isValidId(wallpaperId) && (isAdmin() || existing().active == true);
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().active == true);
+      allow create: if isSignedIn() &&
+                       isValidId(wallpaperId) &&
+                       isAdmin() &&
+                       incoming().uploadedByUid == request.auth.uid &&
+                       incoming().keys().hasAll(['title', 'imageUrl', 'storagePath', 'fileName', 'fileSizeBytes', 'sortOrder', 'active', 'uploadedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'imageUrl', 'storagePath', 'fileName', 'fileSizeBytes', 'sortOrder', 'active', 'uploadedByUid', 'createdAt', 'updatedAt']) &&
+                       isValidWallpaper(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(wallpaperId) &&
+                       isAdmin() &&
+                       isValidWallpaper(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().uploadedByUid == existing().uploadedByUid &&
+                       incoming().keys().hasAll(['title', 'imageUrl', 'storagePath', 'fileName', 'fileSizeBytes', 'sortOrder', 'active', 'uploadedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'imageUrl', 'storagePath', 'fileName', 'fileSizeBytes', 'sortOrder', 'active', 'uploadedByUid', 'createdAt', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(wallpaperId) && isAdmin();
     }
   }
 }

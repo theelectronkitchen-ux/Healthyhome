@@ -3,6 +3,7 @@ package com.example.data.repository
 import com.example.data.local.CachedBookingDao
 import com.example.data.local.CachedBookingEntity
 import com.example.data.model.AppNotification
+import com.example.data.model.AppWallpaper
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AuditLog
 import com.example.data.model.CaregiverProfile
@@ -11,14 +12,19 @@ import com.example.data.model.CompanySettings
 import com.example.data.model.MedicineOrder
 import com.example.data.model.PatientProfile
 import com.example.data.model.PendingDocumentDraft
+import com.example.data.model.ProfileAccountStatus
 import com.example.data.model.ServiceBooking
 import com.example.data.model.SupportComplaint
 import com.example.data.model.UserDocument
 import com.example.data.model.UserProfile
 import com.example.data.model.ValidationUtils
+import com.example.data.model.WallpaperConstraints
 import com.example.data.remote.OperationType
 import com.example.data.remote.handleFirestoreError
 import com.example.data.remote.unwrapFirestoreError
+import com.example.data.util.ProfilePictureStorageHelper
+import com.example.data.util.UploadedWallpaperAsset
+import com.example.data.util.WallpaperStorageHelper
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -179,7 +185,9 @@ class HealthcareRepository(
         govIdType: String,
         govIdRawNumber: String,
         documents: List<PendingDocumentDraft>,
-        preferredAppLang: String
+        preferredAppLang: String,
+        profilePhotoUrl: String = "",
+        profilePhotoStoragePath: String = ""
     ): Result<String> {
         var path = "patient_profiles"
         return try {
@@ -215,6 +223,9 @@ class HealthcareRepository(
                 "govIdHash" to ValidationUtils.hashGovernmentId(govIdType, govIdRawNumber),
                 "consentAccepted" to true,
                 "registrationStatus" to "REGISTERED",
+                "profilePhotoUrl" to profilePhotoUrl.trim().take(1000).takeIf { it.isNotEmpty() },
+                "profilePhotoStoragePath" to profilePhotoStoragePath.trim().take(300).takeIf { it.isNotEmpty() },
+                "accountStatus" to ProfileAccountStatus.ACTIVE,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
@@ -225,31 +236,38 @@ class HealthcareRepository(
             val profileRef = db.collection("profiles").document(uid)
             val profileSnap = profileRef.get().await()
             if (profileSnap.exists()) {
-                profileRef.update(
-                    mapOf(
-                        "displayName" to fullName.trim().take(120),
-                        "phone" to ValidationUtils.normalizePhone(mobile),
-                        "publicCode" to patientCode,
-                        "registrationComplete" to true,
-                        "preferredLanguage" to if (preferredAppLang == "hi") "hi" else "en",
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val profileUpdates = mutableMapOf<String, Any>(
+                    "displayName" to fullName.trim().take(120),
+                    "phone" to ValidationUtils.normalizePhone(mobile),
+                    "publicCode" to patientCode,
+                    "registrationComplete" to true,
+                    "preferredLanguage" to if (preferredAppLang == "hi") "hi" else "en",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (profilePhotoUrl.isNotBlank()) {
+                    profileUpdates["profilePhotoUrl"] = profilePhotoUrl.trim().take(1000)
+                    profileUpdates["profilePhotoStoragePath"] = profilePhotoStoragePath.trim().take(300)
+                }
+                profileRef.update(profileUpdates).await()
             } else {
-                profileRef.set(
-                    mapOf(
-                        "userId" to uid,
-                        "role" to "PATIENT",
-                        "displayName" to fullName.trim().take(120),
-                        "email" to (user.email ?: "").take(160),
-                        "phone" to ValidationUtils.normalizePhone(mobile),
-                        "preferredLanguage" to if (preferredAppLang == "hi") "hi" else "en",
-                        "publicCode" to patientCode,
-                        "registrationComplete" to true,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val profileCreate = mutableMapOf<String, Any>(
+                    "userId" to uid,
+                    "role" to "PATIENT",
+                    "displayName" to fullName.trim().take(120),
+                    "email" to (user.email ?: "").take(160),
+                    "phone" to ValidationUtils.normalizePhone(mobile),
+                    "preferredLanguage" to if (preferredAppLang == "hi") "hi" else "en",
+                    "publicCode" to patientCode,
+                    "registrationComplete" to true,
+                    "accountStatus" to ProfileAccountStatus.ACTIVE,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (profilePhotoUrl.isNotBlank()) {
+                    profileCreate["profilePhotoUrl"] = profilePhotoUrl.trim().take(1000)
+                    profileCreate["profilePhotoStoragePath"] = profilePhotoStoragePath.trim().take(300)
+                }
+                profileRef.set(profileCreate).await()
             }
 
             // Upload attached private documents
@@ -360,7 +378,9 @@ class HealthcareRepository(
         govIdType: String,
         govIdRawNumber: String,
         documents: List<PendingDocumentDraft>,
-        preferredAppLang: String
+        preferredAppLang: String,
+        profilePhotoUrl: String = "",
+        profilePhotoStoragePath: String = ""
     ): Result<String> {
         var path = "caregiver_profiles"
         return try {
@@ -400,6 +420,9 @@ class HealthcareRepository(
                 "consentAccepted" to true,
                 "verificationStatus" to "PENDING",
                 "availableForDuty" to false,
+                "profilePhotoUrl" to profilePhotoUrl.trim().take(1000).takeIf { it.isNotEmpty() },
+                "profilePhotoStoragePath" to profilePhotoStoragePath.trim().take(300).takeIf { it.isNotEmpty() },
+                "accountStatus" to ProfileAccountStatus.ACTIVE,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
@@ -409,31 +432,38 @@ class HealthcareRepository(
             val profileRef = db.collection("profiles").document(uid)
             val profileSnap = profileRef.get().await()
             if (profileSnap.exists()) {
-                profileRef.update(
-                    mapOf(
-                        "displayName" to fullName.trim().take(120),
-                        "phone" to ValidationUtils.normalizePhone(mobile),
-                        "publicCode" to nurseCode,
-                        "registrationComplete" to true,
-                        "preferredLanguage" to if (preferredAppLang == "hi") "hi" else "en",
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val profileUpdates = mutableMapOf<String, Any>(
+                    "displayName" to fullName.trim().take(120),
+                    "phone" to ValidationUtils.normalizePhone(mobile),
+                    "publicCode" to nurseCode,
+                    "registrationComplete" to true,
+                    "preferredLanguage" to if (preferredAppLang == "hi") "hi" else "en",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (profilePhotoUrl.isNotBlank()) {
+                    profileUpdates["profilePhotoUrl"] = profilePhotoUrl.trim().take(1000)
+                    profileUpdates["profilePhotoStoragePath"] = profilePhotoStoragePath.trim().take(300)
+                }
+                profileRef.update(profileUpdates).await()
             } else {
-                profileRef.set(
-                    mapOf(
-                        "userId" to uid,
-                        "role" to "NURSE",
-                        "displayName" to fullName.trim().take(120),
-                        "email" to (user.email ?: "").take(160),
-                        "phone" to ValidationUtils.normalizePhone(mobile),
-                        "preferredLanguage" to if (preferredAppLang == "hi") "hi" else "en",
-                        "publicCode" to nurseCode,
-                        "registrationComplete" to true,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val profileCreate = mutableMapOf<String, Any>(
+                    "userId" to uid,
+                    "role" to "NURSE",
+                    "displayName" to fullName.trim().take(120),
+                    "email" to (user.email ?: "").take(160),
+                    "phone" to ValidationUtils.normalizePhone(mobile),
+                    "preferredLanguage" to if (preferredAppLang == "hi") "hi" else "en",
+                    "publicCode" to nurseCode,
+                    "registrationComplete" to true,
+                    "accountStatus" to ProfileAccountStatus.ACTIVE,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (profilePhotoUrl.isNotBlank()) {
+                    profileCreate["profilePhotoUrl"] = profilePhotoUrl.trim().take(1000)
+                    profileCreate["profilePhotoStoragePath"] = profilePhotoStoragePath.trim().take(300)
+                }
+                profileRef.set(profileCreate).await()
             }
 
             for (draft in documents) {
@@ -501,6 +531,381 @@ class HealthcareRepository(
                 category = "VERIFICATION"
             )
             writeAuditLog("ADMIN", "CAREGIVER_$newStatus", "caregiver_profiles", nurseUid, "Set nurse status to $newStatus")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- PROFILE PICTURE UPDATES (STRICTLY SEPARATE FROM VERIFICATION DOCUMENTS) ---
+
+    suspend fun updatePatientProfilePhoto(
+        patient: PatientProfile,
+        newPhotoUrl: String,
+        newStoragePath: String
+    ): Result<Unit> {
+        val path = "patient_profiles/${patient.id}"
+        return try {
+            val uid = requireUid()
+            require(uid == patient.userId) { "Only the profile owner can update their profile picture." }
+            db.collection("patient_profiles").document(patient.id).update(
+                mapOf(
+                    "profilePhotoUrl" to newPhotoUrl.trim().take(1000),
+                    "profilePhotoStoragePath" to newStoragePath.trim().take(300),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val userProfileRef = db.collection("profiles").document(uid)
+            if (userProfileRef.get().await().exists()) {
+                userProfileRef.update(
+                    mapOf(
+                        "profilePhotoUrl" to newPhotoUrl.trim().take(1000),
+                        "profilePhotoStoragePath" to newStoragePath.trim().take(300),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            if (patient.profilePhotoStoragePath.isNotBlank() && patient.profilePhotoStoragePath != newStoragePath) {
+                ProfilePictureStorageHelper.deleteProfilePicture(patient.profilePhotoStoragePath)
+            }
+            writeAuditLog(
+                actorRole = "PATIENT",
+                action = "PATIENT_PHOTO_UPDATED",
+                targetCollection = "patient_profiles",
+                targetId = patient.id,
+                summary = "Updated profile picture for patient ${patient.fullName} (${patient.patientCode})"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCaregiverProfilePhoto(
+        nurse: CaregiverProfile,
+        newPhotoUrl: String,
+        newStoragePath: String
+    ): Result<Unit> {
+        val path = "caregiver_profiles/${nurse.userId}"
+        return try {
+            val uid = requireUid()
+            require(uid == nurse.userId) { "Only the profile owner can update their profile picture." }
+            db.collection("caregiver_profiles").document(nurse.userId).update(
+                mapOf(
+                    "profilePhotoUrl" to newPhotoUrl.trim().take(1000),
+                    "profilePhotoStoragePath" to newStoragePath.trim().take(300),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val userProfileRef = db.collection("profiles").document(uid)
+            if (userProfileRef.get().await().exists()) {
+                userProfileRef.update(
+                    mapOf(
+                        "profilePhotoUrl" to newPhotoUrl.trim().take(1000),
+                        "profilePhotoStoragePath" to newStoragePath.trim().take(300),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            if (nurse.profilePhotoStoragePath.isNotBlank() && nurse.profilePhotoStoragePath != newStoragePath) {
+                ProfilePictureStorageHelper.deleteProfilePicture(nurse.profilePhotoStoragePath)
+            }
+            writeAuditLog(
+                actorRole = "NURSE",
+                action = "NURSE_PHOTO_UPDATED",
+                targetCollection = "caregiver_profiles",
+                targetId = nurse.userId,
+                summary = "Updated profile picture for nurse ${nurse.fullName} (${nurse.nurseCode})"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- ADMIN PROFILE MANAGEMENT (EDIT, SUSPEND, UNSUSPEND, ARCHIVE, REACTIVATE, SOFT DELETE) ---
+
+    suspend fun adminEditPatientProfile(
+        patient: PatientProfile,
+        fullName: String,
+        age: Int,
+        gender: String,
+        mobile: String,
+        alternateMobile: String,
+        completeAddress: String,
+        city: String,
+        district: String,
+        state: String,
+        pinCode: String,
+        serviceRequired: String,
+        medicalCondition: String,
+        shiftPreference: String,
+        additionalInstructions: String
+    ): Result<Unit> {
+        val path = "patient_profiles/${patient.id}"
+        return try {
+            requireUid()
+            val adminEmail = (auth.currentUser?.email ?: "admin").take(160)
+            val normalizedMobile = ValidationUtils.normalizePhone(mobile)
+            val safeGender = if (gender in setOf("MALE", "FEMALE", "OTHER")) gender else patient.gender.ifBlank { "MALE" }
+            db.collection("patient_profiles").document(patient.id).update(
+                mapOf(
+                    "fullName" to fullName.trim().take(120),
+                    "age" to age.coerceIn(0, 120).toLong(),
+                    "gender" to safeGender,
+                    "mobile" to normalizedMobile,
+                    "alternateMobile" to alternateMobile.trim().take(15),
+                    "completeAddress" to completeAddress.trim().take(500),
+                    "city" to city.trim().take(80),
+                    "district" to district.trim().take(80),
+                    "state" to state.trim().take(80),
+                    "pinCode" to pinCode.trim().take(6),
+                    "serviceRequired" to serviceRequired.trim().take(100),
+                    "medicalCondition" to medicalCondition.trim().take(500),
+                    "shiftPreference" to shiftPreference.trim().take(60),
+                    "additionalInstructions" to additionalInstructions.trim().take(600),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            writeAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_EDITED_PATIENT",
+                targetCollection = "patient_profiles",
+                targetId = patient.id,
+                summary = "Admin ($adminEmail) updated patient ${patient.patientCode} (${fullName.trim()})"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminEditCaregiverProfile(
+        nurse: CaregiverProfile,
+        fullName: String,
+        fatherName: String,
+        mobile: String,
+        alternateMobile: String,
+        emergencyContact: String,
+        completeAddress: String,
+        city: String,
+        district: String,
+        state: String,
+        pinCode: String,
+        profession: String,
+        councilRegNumber: String,
+        yearsExperience: Int,
+        preferredWorkingArea: String,
+        expectedSalary: Int,
+        dailySalaryRate: Int,
+        preferredShift: String
+    ): Result<Unit> {
+        val path = "caregiver_profiles/${nurse.userId}"
+        return try {
+            requireUid()
+            val adminEmail = (auth.currentUser?.email ?: "admin").take(160)
+            val normalizedMobile = ValidationUtils.normalizePhone(mobile)
+            db.collection("caregiver_profiles").document(nurse.userId).update(
+                mapOf(
+                    "fullName" to fullName.trim().take(120),
+                    "fatherName" to fatherName.trim().take(120),
+                    "mobile" to normalizedMobile,
+                    "alternateMobile" to alternateMobile.trim().take(15),
+                    "emergencyContact" to emergencyContact.trim().take(15),
+                    "completeAddress" to completeAddress.trim().take(500),
+                    "city" to city.trim().take(80),
+                    "district" to district.trim().take(80),
+                    "state" to state.trim().take(80),
+                    "pinCode" to pinCode.trim().take(6),
+                    "profession" to profession.trim().take(80),
+                    "councilRegNumber" to councilRegNumber.trim().take(80),
+                    "yearsExperience" to yearsExperience.coerceIn(0, 60).toLong(),
+                    "preferredWorkingArea" to preferredWorkingArea.trim().take(150),
+                    "expectedSalary" to expectedSalary.coerceIn(0, 500000).toLong(),
+                    "dailySalaryRate" to dailySalaryRate.coerceIn(0, 100000).toLong(),
+                    "preferredShift" to preferredShift.trim().take(60),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            writeAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_EDITED_NURSE",
+                targetCollection = "caregiver_profiles",
+                targetId = nurse.userId,
+                summary = "Admin ($adminEmail) updated nurse ${nurse.nurseCode} (${fullName.trim()})"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Soft lifecycle transition for a Patient profile (ACTIVE, SUSPENDED, ARCHIVED, DELETED).
+     * Never deletes bookings, payments, documents, medicine orders, complaints, or audit logs.
+     */
+    suspend fun adminChangePatientAccountStatus(
+        patient: PatientProfile,
+        newStatus: String,
+        reason: String
+    ): Result<Unit> {
+        val path = "patient_profiles/${patient.id}"
+        return try {
+            requireUid()
+            val safeStatus = newStatus.takeIf { it in ProfileAccountStatus.all } ?: ProfileAccountStatus.ACTIVE
+            val adminEmail = (auth.currentUser?.email ?: "admin").take(160)
+            val safeReason = reason.trim().take(500)
+
+            db.collection("patient_profiles").document(patient.id).update(
+                mapOf(
+                    "accountStatus" to safeStatus,
+                    "statusReason" to safeReason,
+                    "statusUpdatedByEmail" to adminEmail,
+                    "statusUpdatedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // Sync parent UserProfile accountStatus so suspended/archived/deleted accounts are gated on login
+            val userProfileRef = db.collection("profiles").document(patient.userId)
+            if (userProfileRef.get().await().exists()) {
+                val siblingsSnap = db.collection("patient_profiles")
+                    .whereEqualTo("userId", patient.userId)
+                    .get()
+                    .await()
+                val hasAnotherActiveProfile = siblingsSnap.documents.any { doc ->
+                    doc.id != patient.id &&
+                        (doc.getString("accountStatus").orEmpty().ifBlank { ProfileAccountStatus.ACTIVE } == ProfileAccountStatus.ACTIVE)
+                }
+                if (safeStatus == ProfileAccountStatus.ACTIVE || !hasAnotherActiveProfile) {
+                    userProfileRef.update(
+                        mapOf(
+                            "accountStatus" to safeStatus,
+                            "statusReason" to safeReason,
+                            "statusUpdatedByEmail" to adminEmail,
+                            "statusUpdatedAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            val actionCode = when (safeStatus) {
+                ProfileAccountStatus.SUSPENDED -> "PATIENT_SUSPENDED"
+                ProfileAccountStatus.ARCHIVED -> "PATIENT_ARCHIVED"
+                ProfileAccountStatus.DELETED -> "PATIENT_SOFT_DELETED"
+                else -> "PATIENT_REACTIVATED"
+            }
+            sendNotification(
+                targetUserId = patient.userId,
+                titleEn = "Profile Status: $safeStatus",
+                titleHi = "प्रोफ़ाइल स्थिति: $safeStatus",
+                bodyEn = if (safeReason.isNotBlank()) safeReason else "Admin updated patient profile ${patient.patientCode} to $safeStatus.",
+                bodyHi = if (safeReason.isNotBlank()) safeReason else "एडमिन ने मरीज प्रोफ़ाइल ${patient.patientCode} की स्थिति $safeStatus कर दी है।",
+                category = "ACCOUNT"
+            )
+            writeAuditLog(
+                actorRole = "ADMIN",
+                action = actionCode,
+                targetCollection = "patient_profiles",
+                targetId = patient.id,
+                summary = "Admin ($adminEmail) set patient ${patient.fullName} (${patient.patientCode}) to $safeStatus" +
+                    if (safeReason.isNotBlank()) " — $safeReason" else ""
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Soft lifecycle transition for a Nurse / Caregiver profile (ACTIVE, SUSPENDED, ARCHIVED, DELETED).
+     * Never deletes bookings, attendance, documents, payroll, or audit logs.
+     */
+    suspend fun adminChangeCaregiverAccountStatus(
+        nurse: CaregiverProfile,
+        newStatus: String,
+        reason: String
+    ): Result<Unit> {
+        val path = "caregiver_profiles/${nurse.userId}"
+        return try {
+            requireUid()
+            val safeStatus = newStatus.takeIf { it in ProfileAccountStatus.all } ?: ProfileAccountStatus.ACTIVE
+            val adminEmail = (auth.currentUser?.email ?: "admin").take(160)
+            val safeReason = reason.trim().take(500)
+            val isRestricted = safeStatus != ProfileAccountStatus.ACTIVE
+
+            db.collection("caregiver_profiles").document(nurse.userId).update(
+                mapOf(
+                    "accountStatus" to safeStatus,
+                    "suspended" to (safeStatus == ProfileAccountStatus.SUSPENDED),
+                    "availableForDuty" to if (isRestricted) false else (nurse.verificationStatus == "VERIFIED" && nurse.availableForDuty),
+                    "statusReason" to safeReason,
+                    "statusUpdatedByEmail" to adminEmail,
+                    "statusUpdatedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val userProfileRef = db.collection("profiles").document(nurse.userId)
+            if (userProfileRef.get().await().exists()) {
+                userProfileRef.update(
+                    mapOf(
+                        "accountStatus" to safeStatus,
+                        "statusReason" to safeReason,
+                        "statusUpdatedByEmail" to adminEmail,
+                        "statusUpdatedAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            val actionCode = when (safeStatus) {
+                ProfileAccountStatus.SUSPENDED -> "NURSE_SUSPENDED"
+                ProfileAccountStatus.ARCHIVED -> "NURSE_ARCHIVED"
+                ProfileAccountStatus.DELETED -> "NURSE_SOFT_DELETED"
+                else -> "NURSE_REACTIVATED"
+            }
+            sendNotification(
+                targetUserId = nurse.userId,
+                titleEn = "Account Status: $safeStatus",
+                titleHi = "खाता स्थिति: $safeStatus",
+                bodyEn = if (safeReason.isNotBlank()) safeReason else "Admin updated caregiver profile ${nurse.nurseCode} to $safeStatus.",
+                bodyHi = if (safeReason.isNotBlank()) safeReason else "एडमिन ने नर्स प्रोफ़ाइल ${nurse.nurseCode} की स्थिति $safeStatus कर दी है।",
+                category = "ACCOUNT"
+            )
+            writeAuditLog(
+                actorRole = "ADMIN",
+                action = actionCode,
+                targetCollection = "caregiver_profiles",
+                targetId = nurse.userId,
+                summary = "Admin ($adminEmail) set nurse ${nurse.fullName} (${nurse.nurseCode}) to $safeStatus" +
+                    if (safeReason.isNotBlank()) " — $safeReason" else ""
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1326,6 +1731,178 @@ class HealthcareRepository(
             ).await()
         } catch (_: Exception) {
             // Non-blocking audit trail write
+        }
+    }
+
+    // --- ADMIN WALLPAPER MANAGEMENT ---
+
+    fun observeAllWallpapers(adminUid: String): Flow<List<AppWallpaper>> =
+        db.collection("wallpapers")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(AppWallpaper::class.java, estimate)
+                    .sortedWith(
+                        compareBy<AppWallpaper> { it.sortOrder }
+                            .thenBy { it.createdAt?.seconds ?: 0L }
+                    )
+            }
+            .logFirestoreErrors(OperationType.LIST, "wallpapers", adminUid)
+
+    suspend fun adminCreateWallpaper(
+        asset: UploadedWallpaperAsset,
+        title: String,
+        sortOrder: Int,
+        active: Boolean = true
+    ): Result<String> {
+        var path = "wallpapers"
+        return try {
+            val uid = requireUid()
+            val docRef = db.collection("wallpapers").document()
+            path = docRef.path
+            val safeTitle = title.trim().ifBlank { asset.fileName.substringBeforeLast('.') }.take(120)
+            val clampedOrder = sortOrder.coerceIn(0, WallpaperConstraints.MAX_WALLPAPERS)
+            docRef.set(
+                mapOf(
+                    "title" to safeTitle,
+                    "imageUrl" to asset.imageUrl.take(1000),
+                    "storagePath" to asset.storagePath.take(300),
+                    "fileName" to asset.fileName.take(180),
+                    "fileSizeBytes" to asset.fileSizeBytes.coerceIn(1L, WallpaperConstraints.MAX_IMAGE_BYTES),
+                    "sortOrder" to clampedOrder.toLong(),
+                    "active" to active,
+                    "uploadedByUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog("ADMIN", "WALLPAPER_ADDED", "wallpapers", docRef.id, "Uploaded wallpaper '$safeTitle' (${asset.fileName})")
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminReplaceWallpaper(
+        existing: AppWallpaper,
+        newAsset: UploadedWallpaperAsset,
+        updatedTitle: String? = null
+    ): Result<Unit> {
+        val path = "wallpapers/${existing.id}"
+        return try {
+            requireUid()
+            val safeTitle = (updatedTitle ?: existing.title)
+                .trim()
+                .ifBlank { newAsset.fileName.substringBeforeLast('.') }
+                .take(120)
+            db.collection("wallpapers").document(existing.id).update(
+                mapOf(
+                    "title" to safeTitle,
+                    "imageUrl" to newAsset.imageUrl.take(1000),
+                    "storagePath" to newAsset.storagePath.take(300),
+                    "fileName" to newAsset.fileName.take(180),
+                    "fileSizeBytes" to newAsset.fileSizeBytes.coerceIn(1L, WallpaperConstraints.MAX_IMAGE_BYTES),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (existing.storagePath.isNotBlank() && existing.storagePath != newAsset.storagePath) {
+                WallpaperStorageHelper.deleteWallpaperFile(existing.storagePath)
+            }
+            writeAuditLog("ADMIN", "WALLPAPER_REPLACED", "wallpapers", existing.id, "Replaced wallpaper '$safeTitle' with ${newAsset.fileName}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminToggleWallpaperActive(wallpaper: AppWallpaper, active: Boolean): Result<Unit> {
+        val path = "wallpapers/${wallpaper.id}"
+        return try {
+            requireUid()
+            db.collection("wallpapers").document(wallpaper.id).update(
+                mapOf(
+                    "active" to active,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog(
+                "ADMIN",
+                if (active) "WALLPAPER_ACTIVATED" else "WALLPAPER_DEACTIVATED",
+                "wallpapers",
+                wallpaper.id,
+                "${if (active) "Activated" else "Deactivated"} wallpaper '${wallpaper.title}'"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminReorderWallpapers(orderedWallpapers: List<AppWallpaper>): Result<Unit> {
+        val path = "wallpapers/batch_reorder"
+        return try {
+            requireUid()
+            val batch = db.batch()
+            orderedWallpapers.forEachIndexed { index, wallpaper ->
+                val ref = db.collection("wallpapers").document(wallpaper.id)
+                batch.update(
+                    ref,
+                    mapOf(
+                        "sortOrder" to index.toLong(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            writeAuditLog("ADMIN", "WALLPAPER_REORDERED", "wallpapers", "order", "Reordered ${orderedWallpapers.size} wallpapers")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteWallpaper(
+        wallpaper: AppWallpaper,
+        remainingOrdered: List<AppWallpaper>
+    ): Result<Unit> {
+        val path = "wallpapers/${wallpaper.id}"
+        return try {
+            requireUid()
+            db.collection("wallpapers").document(wallpaper.id).delete().await()
+            if (wallpaper.storagePath.isNotBlank()) {
+                WallpaperStorageHelper.deleteWallpaperFile(wallpaper.storagePath)
+            }
+            if (remainingOrdered.isNotEmpty()) {
+                val batch = db.batch()
+                remainingOrdered.forEachIndexed { idx, item ->
+                    batch.update(
+                        db.collection("wallpapers").document(item.id),
+                        mapOf(
+                            "sortOrder" to idx.toLong(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            writeAuditLog("ADMIN", "WALLPAPER_DELETED", "wallpapers", wallpaper.id, "Deleted wallpaper '${wallpaper.title}' (${wallpaper.fileName})")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
         }
     }
 }

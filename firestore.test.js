@@ -432,4 +432,81 @@ test("Third admin email healthyhomehelathcare24@gmail.com has full verified admi
   await assertFails(spoofedThirdAdminDb.collection("audit_logs").get());
 });
 
+test("Wallpaper management allows only verified Admin CRUD and blocks non-admins", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const patientDb = testEnv.authenticatedContext("patient_wp_01", {
+    email: "patient@example.com",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_wp_01", {
+    email: "healthyhomehealthcare24@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  const created = pastDate(5000);
+  const validWallpaper = {
+    title: "Home Nursing Care Banner",
+    imageUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/wallpapers%2Fwp1.jpg?alt=media",
+    storagePath: "wallpapers/wp_1.jpg",
+    fileName: "wp_1.jpg",
+    fileSizeBytes: 245000,
+    sortOrder: 0,
+    active: true,
+    uploadedByUid: "admin_wp_01",
+    createdAt: created,
+    updatedAt: pastDate(4000),
+  };
+
+  // Unauthenticated and non-admin cannot create wallpapers
+  await assertFails(unauthDb.collection("wallpapers").doc("wp_001").set(validWallpaper));
+  await assertFails(
+    patientDb.collection("wallpapers").doc("wp_001").set({
+      ...validWallpaper,
+      uploadedByUid: "patient_wp_01",
+    })
+  );
+
+  // Admin cannot save non-HTTPS imageUrl
+  await assertFails(
+    adminDb.collection("wallpapers").doc("wp_bad").set({
+      ...validWallpaper,
+      imageUrl: "http://insecure.example.com/a.jpg",
+    })
+  );
+
+  // Admin creates wallpaper
+  await assertSucceeds(adminDb.collection("wallpapers").doc("wp_001").set(validWallpaper));
+
+  // Admin can list all wallpapers (active + inactive)
+  await assertSucceeds(adminDb.collection("wallpapers").get());
+
+  // Signed-in patient can query active wallpapers, but cannot list unfiltered or mutate
+  await assertSucceeds(patientDb.collection("wallpapers").where("active", "==", true).get());
+  await assertFails(patientDb.collection("wallpapers").get());
+  await assertFails(
+    patientDb.collection("wallpapers").doc("wp_001").update({
+      active: false,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(patientDb.collection("wallpapers").doc("wp_001").delete());
+
+  // Admin can deactivate, reorder, and replace image URL
+  await assertSucceeds(
+    adminDb.collection("wallpapers").doc("wp_001").update({
+      active: false,
+      sortOrder: 2,
+      imageUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/wallpapers%2Fwp1_v2.jpg?alt=media",
+      storagePath: "wallpapers/wp_1_v2.jpg",
+      fileName: "wp_1_v2.jpg",
+      fileSizeBytes: 310000,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Admin can delete wallpaper
+  await assertSucceeds(adminDb.collection("wallpapers").doc("wp_001").delete());
+});
+
+
 

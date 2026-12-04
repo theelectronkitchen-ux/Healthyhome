@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.HealthcareCatalog
 import com.example.data.model.PendingDocumentDraft
+import com.example.data.model.PendingProfilePhotoDraft
 import com.example.data.model.ValidationUtils
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
@@ -60,6 +61,7 @@ import com.example.ui.components.DropdownField
 import com.example.ui.components.DropdownWithOtherField
 import com.example.ui.components.LanguageTogglePill
 import com.example.ui.components.LocationCaptureField
+import com.example.ui.components.ProfilePhotoRegistrationCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.calculateAgeFromIsoDate
 import java.text.SimpleDateFormat
@@ -97,7 +99,8 @@ fun PatientRegistrationScreen(
         additionalInstructions: String,
         govIdType: String,
         govIdRawNumber: String,
-        documents: List<PendingDocumentDraft>
+        documents: List<PendingDocumentDraft>,
+        profilePhotoDraft: PendingProfilePhotoDraft?
     ) -> Unit
 ) {
     val s = appStrings()
@@ -137,6 +140,7 @@ fun PatientRegistrationScreen(
     var consentChecked by rememberSaveable { mutableStateOf(false) }
 
     var drafts by remember { mutableStateOf<List<PendingDocumentDraft>>(emptyList()) }
+    var profilePhotoDraft by remember { mutableStateOf<PendingProfilePhotoDraft?>(null) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
@@ -197,6 +201,15 @@ fun PatientRegistrationScreen(
 
             // 1. PERSONAL INFORMATION
             SectionHeader(Icons.Default.Person, s.personalInfo)
+
+            ProfilePhotoRegistrationCard(
+                draft = profilePhotoDraft,
+                displayName = fullName,
+                isNurse = false,
+                onDraftSelected = { profilePhotoDraft = it },
+                onRemoveDraft = { profilePhotoDraft = null },
+                onError = onMessage
+            )
 
             OutlinedTextField(
                 value = fullName,
@@ -492,7 +505,7 @@ fun PatientRegistrationScreen(
                             fullName, age!!, gender, mobile, alternateMobile, completeAddress,
                             country, state, district, city, pinCode, mapsLink, serviceRequired,
                             medicalCondition, preferredStartDate, shiftPreference, preferredLanguage,
-                            additionalInstructions, govIdType, govIdNumber, drafts
+                            additionalInstructions, govIdType, govIdNumber, drafts, profilePhotoDraft
                         )
                     }
                 },

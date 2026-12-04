@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Home
@@ -93,7 +94,10 @@ import com.example.R
 import com.example.data.model.HealthcareCatalog
 import com.example.data.model.PatientProfile
 import com.example.data.model.PendingDocumentDraft
+import com.example.data.model.ProfileAccountStatus
+import com.example.data.model.ProfilePhotoUploadState
 import com.example.data.model.ServiceBooking
+import com.example.data.model.effectiveAccountStatus
 import com.example.data.util.DeviceMediaHelper
 import com.example.data.util.InstalledUpiApp
 import com.example.data.util.UpiPaymentHelper
@@ -109,8 +113,12 @@ import com.example.ui.components.DirectUpiAppChooserPanel
 import com.example.ui.components.DirectUpiQuickPayCard
 import com.example.ui.components.DropdownField
 import com.example.ui.components.DropdownWithOtherField
+import com.example.ui.components.FullProfilePhotoDialog
 import com.example.ui.components.LanguageTogglePill
 import com.example.ui.components.LocationCaptureField
+import com.example.ui.components.ProfileAvatar
+import com.example.ui.components.ProfilePhotoCropPreviewDialog
+import com.example.ui.components.ProfilePhotoUploadBanner
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.tabTransitionSpec
@@ -142,6 +150,7 @@ fun PatientDashboardScreen(
     val notifications by viewModel.myNotifications.collectAsStateWithLifecycle()
     val complaints by viewModel.myComplaints.collectAsStateWithLifecycle()
     val companySettings by viewModel.companySettings.collectAsStateWithLifecycle()
+    val photoUploadState by viewModel.profilePhotoUploadState.collectAsStateWithLifecycle()
     val isBusy by viewModel.busy.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -151,6 +160,17 @@ fun PatientDashboardScreen(
     var reviewTargetBooking by remember { mutableStateOf<ServiceBooking?>(null) }
     var editingPatient by remember { mutableStateOf<PatientProfile?>(null) }
     var showComplaintDialog by remember { mutableStateOf(false) }
+    var photoTargetPatient by remember { mutableStateOf<PatientProfile?>(null) }
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    var enlargePhotoPatient by remember { mutableStateOf<PatientProfile?>(null) }
+
+    val profilePhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null && photoTargetPatient != null) {
+            pendingCropUri = uri
+        }
+    }
 
     // Never exit directly on Back press: return to Home tab -> Admin Portal (if inspecting) -> Exit confirmation dialog
     BackHandler(enabled = selectedTab != 0) {
@@ -161,15 +181,19 @@ fun PatientDashboardScreen(
     }
     ConfirmExitBackHandler(enabled = selectedTab == 0 && onOpenAdminPortal == null)
 
-    val primaryPatient = patients.firstOrNull()
+    val visiblePatients = remember(patients) {
+        patients.filter { it.effectiveAccountStatus !in setOf(ProfileAccountStatus.ARCHIVED, ProfileAccountStatus.DELETED) }
+    }
+    val primaryPatient = visiblePatients.firstOrNull() ?: patients.firstOrNull()
     val unreadNotifCount = notifications.count { !it.readFlag }
 
     val profileCompletion = remember(primaryPatient, documents) {
         if (primaryPatient == null) 0.25f
         else {
-            var score = 0.5f
+            var score = 0.45f
+            if (primaryPatient.profilePhotoUrl.isNotBlank()) score += 0.10f
             if (primaryPatient.mapsLink.isNotBlank()) score += 0.15f
-            if (primaryPatient.medicalCondition.isNotBlank()) score += 0.15f
+            if (primaryPatient.medicalCondition.isNotBlank()) score += 0.10f
             if (documents.isNotEmpty()) score += 0.20f
             score.coerceAtMost(1f)
         }
@@ -272,6 +296,7 @@ fun PatientDashboardScreen(
                     },
                     onOpenBookings = { selectedTab = 2 },
                     onOpenPayments = { selectedTab = 3 },
+                    onOpenProfile = { selectedTab = 4 },
                     onOpenSupport = { showComplaintDialog = true }
                 )
 
@@ -316,12 +341,18 @@ fun PatientDashboardScreen(
 
                 4 -> PatientProfileTab(
                     modifier = Modifier.padding(padding),
-                    patients = patients,
+                    patients = visiblePatients.ifEmpty { patients },
                     documents = documents,
                     complaints = complaints,
                     companySettings = companySettings,
+                    photoUploadState = photoUploadState,
                     onAddFamilyPatient = onAddFamilyPatient,
                     onEditPatient = { editingPatient = it },
+                    onChangePhoto = { p ->
+                        photoTargetPatient = p
+                        profilePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onViewPhoto = { p -> enlargePhotoPatient = p },
                     onUploadDoc = { draft ->
                         val pid = primaryPatient?.id ?: viewModel.currentUserId
                         viewModel.uploadAdditionalDocument("PATIENT", pid, draft)
@@ -752,6 +783,39 @@ fun PatientDashboardScreen(
             }
         )
     }
+
+    pendingCropUri?.let { uri ->
+        val target = photoTargetPatient
+        if (target != null) {
+            ProfilePhotoCropPreviewDialog(
+                sourceUri = uri,
+                onDismiss = {
+                    pendingCropUri = null
+                    photoTargetPatient = null
+                },
+                onConfirmDraft = { readyDraft ->
+                    pendingCropUri = null
+                    photoTargetPatient = null
+                    viewModel.updatePatientProfilePhoto(target, readyDraft)
+                },
+                onError = { msg ->
+                    pendingCropUri = null
+                    photoTargetPatient = null
+                    viewModel.showToast(msg)
+                }
+            )
+        }
+    }
+
+    enlargePhotoPatient?.let { p ->
+        FullProfilePhotoDialog(
+            title = p.fullName,
+            subtitle = p.patientCode,
+            photoUrl = p.profilePhotoUrl,
+            isNurse = false,
+            onDismiss = { enlargePhotoPatient = null }
+        )
+    }
 }
 
 @Composable
@@ -765,6 +829,7 @@ private fun PatientHomeTab(
     onBookService: (String) -> Unit,
     onOpenBookings: () -> Unit,
     onOpenPayments: () -> Unit,
+    onOpenProfile: () -> Unit,
     onOpenSupport: () -> Unit
 ) {
     val s = appStrings()
@@ -801,20 +866,35 @@ private fun PatientHomeTab(
                         modifier = Modifier.fillMaxSize().padding(18.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = s.t(
-                                    "Namaste, ${primaryPatient?.fullName ?: "Patient"}",
-                                    "नमस्ते, ${primaryPatient?.fullName ?: "मरीज"}"
-                                ),
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = Color.White
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ProfileAvatar(
+                                photoUrl = primaryPatient?.profilePhotoUrl.orEmpty(),
+                                name = primaryPatient?.fullName ?: "Patient",
+                                isNurse = false,
+                                size = 54.dp,
+                                onClick = onOpenProfile,
+                                modifier = Modifier.testTag("patient_home_avatar")
                             )
-                            Text(
-                                text = s.tagline,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFFFFDBD3)
-                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = s.t(
+                                        "Namaste, ${primaryPatient?.fullName ?: "Patient"}",
+                                        "नमस्ते, ${primaryPatient?.fullName ?: "मरीज"}"
+                                    ),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = s.tagline,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFFFFDBD3)
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1641,8 +1721,11 @@ private fun PatientProfileTab(
     documents: List<com.example.data.model.UserDocument>,
     complaints: List<com.example.data.model.SupportComplaint>,
     companySettings: com.example.data.model.CompanySettings,
+    photoUploadState: ProfilePhotoUploadState,
     onAddFamilyPatient: () -> Unit,
     onEditPatient: (PatientProfile) -> Unit,
+    onChangePhoto: (PatientProfile) -> Unit,
+    onViewPhoto: (PatientProfile) -> Unit,
     onUploadDoc: (PendingDocumentDraft) -> Unit,
     onDeleteDoc: (String) -> Unit,
     onOpenSupport: () -> Unit,
@@ -1670,6 +1753,12 @@ private fun PatientProfileTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (photoUploadState.inProgress) {
+            item {
+                ProfilePhotoUploadBanner(uploadState = photoUploadState)
+            }
+        }
+
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(s.t("Family Patient Profiles (${patients.size})", "परिवार मरीज प्रोफ़ाइल (${patients.size})"), style = MaterialTheme.typography.titleMedium)
@@ -1686,10 +1775,22 @@ private fun PatientProfileTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column {
-                            Text(p.fullName, style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ProfileAvatar(
+                            photoUrl = p.profilePhotoUrl,
+                            name = p.fullName,
+                            isNurse = false,
+                            size = 60.dp,
+                            onClick = { onViewPhoto(p) },
+                            modifier = Modifier.testTag("patient_profile_avatar_${p.id}")
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(p.fullName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${p.patientCode} • ${p.age} yrs • ${p.gender}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
                         StatusBadge(p.registrationStatus)
@@ -1697,7 +1798,22 @@ private fun PatientProfileTab(
                     Text("${s.t("Mobile", "मोबाइल")}: ${p.mobile}", style = MaterialTheme.typography.bodySmall)
                     Text("${p.completeAddress}, ${p.city}, ${p.district}, ${p.state} - ${p.pinCode}", style = MaterialTheme.typography.bodySmall)
                     Text("${p.govIdType}: ${p.govIdMasked}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = { onEditPatient(p) }) { Text(s.edit) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(
+                            onClick = { onChangePhoto(p) },
+                            enabled = !photoUploadState.inProgress,
+                            shape = AppButtonShape,
+                            modifier = Modifier.testTag("patient_update_photo_btn_${p.id}")
+                        ) {
+                            Icon(Icons.Default.AddAPhoto, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (p.profilePhotoUrl.isBlank()) s.t("Add Photo", "फोटो लगाएँ")
+                                else s.t("Change Photo", "फोटो बदलें")
+                            )
+                        }
+                        TextButton(onClick = { onEditPatient(p) }) { Text(s.edit) }
+                    }
                 }
             }
         }
