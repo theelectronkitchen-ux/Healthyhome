@@ -93,11 +93,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.AppWallpaper
 import com.example.data.model.HealthcareCatalog
+import com.example.data.model.HealthcareService
 import com.example.data.model.PatientProfile
 import com.example.data.model.PendingDocumentDraft
 import com.example.data.model.ProfileAccountStatus
 import com.example.data.model.ProfilePhotoUploadState
 import com.example.data.model.ServiceBooking
+import com.example.data.model.ServicePricingEngine
+import com.example.data.model.ServicePricingModel
 import com.example.data.model.effectiveAccountStatus
 import com.example.data.util.DeviceMediaHelper
 import com.example.data.util.InstalledUpiApp
@@ -107,10 +110,12 @@ import com.example.i18n.appStrings
 import com.example.ui.components.AppButtonShape
 import com.example.ui.components.AppLargeButtonShape
 import com.example.ui.components.AppearanceSettingsCard
+import com.example.ui.components.BookingInvoiceDialog
 import com.example.ui.components.BookingWorkflowStepper
 import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.CompanyContactCard
 import com.example.ui.components.ConfirmExitBackHandler
+import com.example.ui.components.CustomerServiceCatalogCard
 import com.example.ui.components.DatePickerDropdownField
 import com.example.ui.components.DirectUpiAppChooserPanel
 import com.example.ui.components.DirectUpiQuickPayCard
@@ -124,6 +129,8 @@ import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.ProfilePhotoCropPreviewDialog
 import com.example.ui.components.ProfilePhotoUploadBanner
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.ServiceImageBanner
+import com.example.ui.components.ServicePriceBreakdownCard
 import com.example.ui.components.SlidingWallpaperBackground
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.rememberCurrentHour24
@@ -159,12 +166,14 @@ fun PatientDashboardScreen(
     val companySettings by viewModel.companySettings.collectAsStateWithLifecycle()
     val photoUploadState by viewModel.profilePhotoUploadState.collectAsStateWithLifecycle()
     val activeWallpapers by viewModel.activeWallpapers.collectAsStateWithLifecycle()
+    val publishedServices by viewModel.publishedServices.collectAsStateWithLifecycle()
     val isBusy by viewModel.busy.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var preselectedService by rememberSaveable { mutableStateOf(HealthcareCatalog.services.first().nameEn) }
+    var preselectedServiceId by rememberSaveable { mutableStateOf("") }
     var showNotificationsSheet by remember { mutableStateOf(false) }
     var paymentTargetBooking by remember { mutableStateOf<ServiceBooking?>(null) }
+    var invoiceTargetBooking by remember { mutableStateOf<ServiceBooking?>(null) }
     var reviewTargetBooking by remember { mutableStateOf<ServiceBooking?>(null) }
     var editingPatient by remember { mutableStateOf<PatientProfile?>(null) }
     var showComplaintDialog by remember { mutableStateOf(false) }
@@ -305,9 +314,10 @@ fun PatientDashboardScreen(
                     cachedBookingsCount = cachedBookings.size,
                     companySettings = companySettings,
                     activeWallpapers = activeWallpapers,
+                    publishedServices = publishedServices,
                     isBannerVisible = selectedTab == 0,
-                    onBookService = { serviceName ->
-                        preselectedService = serviceName
+                    onBookService = { serviceId ->
+                        preselectedServiceId = serviceId
                         selectedTab = 1
                     },
                     onOpenBookings = { selectedTab = 2 },
@@ -319,14 +329,25 @@ fun PatientDashboardScreen(
                 1 -> PatientBookServiceTab(
                     modifier = Modifier.padding(padding),
                     patients = patients,
-                    initialService = preselectedService,
+                    publishedServices = publishedServices,
+                    initialServiceId = preselectedServiceId,
                     isBusy = isBusy,
                     onAddFamilyPatient = onAddFamilyPatient,
                     onMessage = viewModel::showToast,
-                    onCreateBooking = { patient, service, addr, maps, date, shift, days, medReq, instr, payMethod, amount ->
-                        viewModel.createBooking(
-                            patient, service, addr, maps, date, shift, days,
-                            medReq, instr, payMethod, amount
+                    onCreateDynamicBooking = { patient, serviceId, model, qty, coupon, addr, maps, date, shift, medReq, instr, payMethod ->
+                        viewModel.createDynamicBooking(
+                            patient = patient,
+                            serviceId = serviceId,
+                            pricingModel = model,
+                            quantity = qty,
+                            couponCode = coupon,
+                            serviceAddress = addr,
+                            mapsLink = maps,
+                            startDate = date,
+                            preferredShift = shift,
+                            medicalRequirements = medReq,
+                            additionalInstructions = instr,
+                            paymentMethod = payMethod
                         ) {
                             selectedTab = 2
                         }
@@ -338,6 +359,7 @@ fun PatientDashboardScreen(
                     bookings = bookings,
                     onCancelBooking = viewModel::cancelBooking,
                     onPayBooking = { paymentTargetBooking = it },
+                    onViewInvoice = { invoiceTargetBooking = it },
                     onReviewBooking = { reviewTargetBooking = it }
                 )
 
@@ -349,6 +371,7 @@ fun PatientDashboardScreen(
                     primaryPatient = primaryPatient,
                     isBusy = isBusy,
                     onSubmitBookingPayment = { paymentTargetBooking = it },
+                    onViewInvoice = { invoiceTargetBooking = it },
                     onPlaceMedicineOrder = { name, addr, meds, rxDraft, notes, payMethod, done ->
                         viewModel.createMedicineOrder(name, addr, meds, rxDraft, notes, payMethod, done)
                     },
@@ -832,6 +855,14 @@ fun PatientDashboardScreen(
             onDismiss = { enlargePhotoPatient = null }
         )
     }
+
+    invoiceTargetBooking?.let { bk ->
+        BookingInvoiceDialog(
+            booking = bk,
+            companySettings = companySettings,
+            onDismiss = { invoiceTargetBooking = null }
+        )
+    }
 }
 
 @Composable
@@ -843,6 +874,7 @@ private fun PatientHomeTab(
     cachedBookingsCount: Int,
     companySettings: com.example.data.model.CompanySettings,
     activeWallpapers: List<AppWallpaper>,
+    publishedServices: List<HealthcareService>,
     isBannerVisible: Boolean,
     onBookService: (String) -> Unit,
     onOpenBookings: () -> Unit,
@@ -929,7 +961,7 @@ private fun PatientHomeTab(
                                 )
                             }
                             FilledTonalButton(
-                                onClick = { onBookService(HealthcareCatalog.services.first().nameEn) },
+                                onClick = { onBookService(publishedServices.firstOrNull()?.id.orEmpty()) },
                                 shape = AppButtonShape,
                                 modifier = Modifier.testTag("home_quick_book_button")
                             ) {
@@ -965,69 +997,51 @@ private fun PatientHomeTab(
             }
         }
 
-        // Healthcare Services Catalogue (All 8 Services)
+        // Dynamic Live Healthcare Services Catalogue (Admin-managed from Firestore)
         item {
             SectionHeader(
                 icon = Icons.Default.LocalHospital,
                 title = s.t("Home Healthcare Services", "होम हेल्थकेयर सेवाएँ"),
-                subtitle = s.t("Tap any service to request verified care at home", "घर पर सत्यापित सेवा बुक करने के लिए चुनें")
+                subtitle = s.t(
+                    "Live verified services & pricing • Travel charges included",
+                    "लाइव सत्यापित सेवाएँ एवं मूल्य • यात्रा शुल्क शामिल"
+                )
             )
         }
 
-        items(HealthcareCatalog.services, key = { it.id }) { svc ->
-            Card(
-                onClick = { onBookService(svc.nameEn) },
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth().testTag("service_card_${svc.id}")
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+        if (publishedServices.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = if (s.isHi) svc.nameHi else svc.nameEn,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(50)
-                            ) {
-                                Text(
-                                    text = if (s.isHi) svc.badgeHi else svc.badgeEn,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Text(
-                            text = if (s.isHi) svc.descHi else svc.descEn,
+                            text = s.t("Services Catalog Updating", "सेवा सूची अपडेट हो रही है"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = s.t(
+                                "Published home healthcare services will appear here automatically as soon as Admin publishes them.",
+                                "एडमिन द्वारा प्रकाशित होते ही होम हेल्थकेयर सेवाएँ यहाँ स्वतः दिखाई देंगी।"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "₹${svc.dailyRateInr}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = s.t("/day", "/दिन"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
+            }
+        } else {
+            items(publishedServices, key = { it.id }) { svc ->
+                CustomerServiceCatalogCard(
+                    service = svc,
+                    onSelect = { onBookService(svc.id) }
+                )
             }
         }
 
@@ -1072,22 +1086,24 @@ private fun QuickStatCard(
 private fun PatientBookServiceTab(
     modifier: Modifier,
     patients: List<PatientProfile>,
-    initialService: String,
+    publishedServices: List<HealthcareService>,
+    initialServiceId: String,
     isBusy: Boolean,
     onAddFamilyPatient: () -> Unit,
     onMessage: (String) -> Unit,
-    onCreateBooking: (
+    onCreateDynamicBooking: (
         patient: PatientProfile,
-        serviceName: String,
+        serviceId: String,
+        pricingModel: ServicePricingModel,
+        quantity: Long,
+        couponCode: String,
         serviceAddress: String,
         mapsLink: String,
         startDate: String,
         preferredShift: String,
-        durationDays: Int,
         medicalRequirements: String,
         additionalInstructions: String,
-        paymentMethod: String,
-        estimatedServiceAmount: Int
+        paymentMethod: String
     ) -> Unit
 ) {
     val s = appStrings()
@@ -1095,7 +1111,29 @@ private fun PatientBookServiceTab(
     var selectedPatientIndex by rememberSaveable { mutableIntStateOf(0) }
     val activePatient = patients.getOrNull(selectedPatientIndex) ?: patients.firstOrNull()
 
-    var serviceName by rememberSaveable(initialService) { mutableStateOf(initialService) }
+    var selectedServiceId by rememberSaveable(initialServiceId, publishedServices.size) {
+        mutableStateOf(
+            publishedServices.firstOrNull { it.id == initialServiceId }?.id
+                ?: publishedServices.firstOrNull()?.id.orEmpty()
+        )
+    }
+    val selectedService = publishedServices.firstOrNull { it.id == selectedServiceId }
+        ?: publishedServices.firstOrNull()
+
+    val enabledModels = remember(selectedService) {
+        selectedService?.enabledPricingModels().orEmpty()
+    }
+    var selectedPricingModelCode by rememberSaveable(selectedService?.id) {
+        mutableStateOf(enabledModels.firstOrNull()?.code ?: ServicePricingModel.DAILY.code)
+    }
+    val activePricingModel = enabledModels.firstOrNull { it.code == selectedPricingModelCode }
+        ?: enabledModels.firstOrNull()
+
+    var quantityText by rememberSaveable(selectedService?.id, activePricingModel?.code) {
+        mutableStateOf("1")
+    }
+    var couponCodeInput by rememberSaveable(selectedService?.id) { mutableStateOf("") }
+
     var serviceAddress by rememberSaveable(activePatient?.id) {
         mutableStateOf(
             activePatient?.let { "${it.completeAddress}, ${it.city}, ${it.district} - ${it.pinCode}" } ?: ""
@@ -1104,16 +1142,35 @@ private fun PatientBookServiceTab(
     var mapsLink by rememberSaveable(activePatient?.id) { mutableStateOf(activePatient?.mapsLink ?: "") }
     var startDate by rememberSaveable { mutableStateOf(defaultDate) }
     var shift by rememberSaveable { mutableStateOf(HealthcareCatalog.shiftOptions.first()) }
-    var durationOption by rememberSaveable { mutableStateOf("7 Days (1 Week)") }
-    var customDurationText by rememberSaveable { mutableStateOf("7") }
     var medReq by rememberSaveable { mutableStateOf(activePatient?.medicalCondition ?: "") }
     var instructions by rememberSaveable { mutableStateOf(activePatient?.additionalInstructions ?: "") }
     var paymentMethod by rememberSaveable { mutableStateOf("UPI") }
 
-    val selectedDurationPreset = HealthcareCatalog.bookingDurationOptions.firstOrNull { it.first == durationOption }?.second ?: 7
-    val durationDays = if (selectedDurationPreset > 0) selectedDurationPreset else (customDurationText.toIntOrNull() ?: 1).coerceIn(1, 365)
-    val dailyRate = HealthcareCatalog.rateForService(serviceName)
-    val estimatedTotal = dailyRate * durationDays
+    val maxQty = when (activePricingModel) {
+        ServicePricingModel.FIXED -> 1L
+        ServicePricingModel.DAILY -> 365L
+        ServicePricingModel.WEEKLY -> 52L
+        ServicePricingModel.MONTHLY -> 12L
+        null -> 1L
+    }
+    val effectiveQty = if (activePricingModel == ServicePricingModel.FIXED) {
+        1L
+    } else {
+        (quantityText.toLongOrNull() ?: 1L).coerceIn(1L, maxQty)
+    }
+
+    val liveQuote = remember(selectedService, activePricingModel, effectiveQty, couponCodeInput) {
+        if (selectedService != null && activePricingModel != null) {
+            ServicePricingEngine.calculateQuote(
+                service = selectedService,
+                pricingModel = activePricingModel,
+                requestedQuantity = effectiveQty,
+                enteredCouponCode = couponCodeInput
+            ).getOrNull()
+        } else {
+            null
+        }
+    }
 
     val patientLabels = remember(patients) { patients.map { "${it.fullName} (${it.patientCode})" } }
     val bookingPaymentModes = listOf(
@@ -1150,6 +1207,33 @@ private fun PatientBookServiceTab(
             return@LazyColumn
         }
 
+        if (selectedService == null) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = s.t("No Published Services Available Yet", "अभी कोई प्रकाशित सेवा उपलब्ध नहीं है"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = s.t(
+                                "Please check back once our Admin team publishes healthcare services, or call our Ranchi office for immediate care.",
+                                "एडमिन द्वारा सेवाएँ प्रकाशित किए जाने के बाद पुनः जाँचें।"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            return@LazyColumn
+        }
+
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1180,13 +1264,146 @@ private fun PatientBookServiceTab(
         }
 
         item {
+            val serviceOptions = publishedServices.map { it.name }
             DropdownField(
                 label = s.serviceRequiredLabel,
-                selected = serviceName,
-                options = HealthcareCatalog.services.map { it.nameEn },
-                onSelect = { serviceName = it },
+                selected = selectedService.name,
+                options = serviceOptions,
+                onSelect = { pickedName ->
+                    publishedServices.firstOrNull { it.name == pickedName }?.let { svc ->
+                        selectedServiceId = svc.id
+                        selectedPricingModelCode = svc.enabledPricingModels().firstOrNull()?.code
+                            ?: ServicePricingModel.DAILY.code
+                        quantityText = "1"
+                        couponCodeInput = ""
+                    }
+                },
                 testTag = "booking_service_dropdown"
             )
+        }
+
+        // Selected Service Visual Preview
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ServiceImageBanner(
+                        imageUrl = selectedService.imageUrl,
+                        serviceName = selectedService.name,
+                        aspectRatio = 2.0f
+                    )
+                    Text(
+                        text = selectedService.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Pricing Model Selection (ONLY Admin-enabled models; NO hourly pricing)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = s.t("Choose Pricing Option", "मूल्य विकल्प चुनें"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    enabledModels.forEach { model ->
+                        val rate = selectedService.priceFor(model) ?: 0L
+                        val selected = activePricingModel == model
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                selectedPricingModelCode = model.code
+                                quantityText = "1"
+                            },
+                            label = {
+                                Text(
+                                    text = "${model.code.lowercase().replaceFirstChar { it.uppercase() }} ₹$rate",
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier.testTag("booking_model_chip_${model.code}")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Dynamic Quantity / Duration Selector (Hidden/Locked for FIXED)
+        if (activePricingModel != null && activePricingModel != ServicePricingModel.FIXED) {
+            item {
+                val unitTitle = when (activePricingModel) {
+                    ServicePricingModel.DAILY -> s.t("Number of Days (1–365)", "दिनों की संख्या (1–365)")
+                    ServicePricingModel.WEEKLY -> s.t("Number of Weeks (1–52)", "सप्ताह की संख्या (1–52)")
+                    ServicePricingModel.MONTHLY -> s.t("Number of Months (1–12)", "महीनों की संख्या (1–12)")
+                    ServicePricingModel.FIXED -> ""
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val next = (effectiveQty - 1L).coerceAtLeast(1L)
+                            quantityText = next.toString()
+                        },
+                        shape = AppButtonShape,
+                        modifier = Modifier.height(50.dp)
+                    ) { Text("−") }
+
+                    OutlinedTextField(
+                        value = quantityText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter(Char::isDigit).take(3)
+                            quantityText = digits
+                        },
+                        label = { Text(unitTitle) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("booking_quantity_input")
+                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            val next = (effectiveQty + 1L).coerceAtMost(maxQty)
+                            quantityText = next.toString()
+                        },
+                        shape = AppButtonShape,
+                        modifier = Modifier.height(50.dp)
+                    ) { Text("+") }
+                }
+            }
+        }
+
+        // Service-Specific Coupon Input (only when Admin configured a coupon on this service)
+        if (selectedService.discountEnabled && selectedService.couponCode.isNotBlank()) {
+            item {
+                OutlinedTextField(
+                    value = couponCodeInput,
+                    onValueChange = { if (it.length <= 40) couponCodeInput = it.uppercase(Locale.US) },
+                    label = { Text(s.t("Offer Coupon Code (For This Service)", "ऑफर कूपन कोड (इस सेवा के लिए)")) },
+                    placeholder = { Text("Enter coupon code") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("booking_coupon_input")
+                )
+            }
         }
 
         item {
@@ -1215,29 +1432,6 @@ private fun PatientBookServiceTab(
                 onDateChange = { startDate = it },
                 testTag = "booking_start_date_picker"
             )
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DropdownField(
-                    label = s.durationDaysLabel,
-                    selected = durationOption,
-                    options = HealthcareCatalog.bookingDurationOptions.map { it.first },
-                    onSelect = { durationOption = it },
-                    testTag = "booking_duration_dropdown"
-                )
-                if (selectedDurationPreset < 0) {
-                    OutlinedTextField(
-                        value = customDurationText,
-                        onValueChange = { customDurationText = it.filter(Char::isDigit).take(3) },
-                        label = { Text(s.t("Enter Custom Days (1-365)", "कस्टम दिन दर्ज करें (1-365)")) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("booking_duration_input")
-                    )
-                }
-            }
         }
 
         item {
@@ -1285,44 +1479,43 @@ private fun PatientBookServiceTab(
             )
         }
 
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(s.t("Estimated Service Fee", "अनुमानित सेवा शुल्क"), style = MaterialTheme.typography.labelMedium)
-                        Text("₹$dailyRate × $durationDays ${s.t("days", "दिन")}", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text(
-                        text = "₹$estimatedTotal",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+        if (liveQuote != null) {
+            item {
+                ServicePriceBreakdownCard(
+                    quote = liveQuote,
+                    minBookingAmount = selectedService.minBookingAmount,
+                    offerEndDate = selectedService.discountEndDate
+                )
             }
         }
 
         item {
             Button(
                 onClick = {
-                    if (serviceAddress.trim().length < 4) {
-                        onMessage(s.t("Enter complete service address.", "कृपया पूरा सेवा पता दर्ज करें।"))
-                    } else {
-                        onCreateBooking(
-                            activePatient, serviceName, serviceAddress, mapsLink,
-                            startDate, shift, durationDays, medReq, instructions,
-                            paymentMethod, estimatedTotal
-                        )
+                    when {
+                        serviceAddress.trim().length < 4 ->
+                            onMessage(s.t("Enter complete service address.", "कृपया पूरा सेवा पता दर्ज करें।"))
+                        activePricingModel == null || liveQuote == null ->
+                            onMessage(s.t("Select a valid pricing option.", "कृपया मान्य मूल्य विकल्प चुनें।"))
+                        else -> {
+                            onCreateDynamicBooking(
+                                activePatient,
+                                selectedService.id,
+                                activePricingModel,
+                                effectiveQty,
+                                couponCodeInput.trim(),
+                                serviceAddress,
+                                mapsLink,
+                                startDate,
+                                shift,
+                                medReq,
+                                instructions,
+                                paymentMethod
+                            )
+                        }
                     }
                 },
-                enabled = !isBusy,
+                enabled = !isBusy && liveQuote != null,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1345,6 +1538,7 @@ private fun PatientBookingsTab(
     bookings: List<ServiceBooking>,
     onCancelBooking: (String) -> Unit,
     onPayBooking: (ServiceBooking) -> Unit,
+    onViewInvoice: (ServiceBooking) -> Unit,
     onReviewBooking: (ServiceBooking) -> Unit
 ) {
     val s = appStrings()
@@ -1442,26 +1636,44 @@ private fun PatientBookingsTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("₹${bk.finalAmount} (${bk.paymentMethod})", style = MaterialTheme.typography.titleSmall)
+                        Column {
+                            Text("₹${bk.finalAmount} (${bk.paymentMethod})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            if (bk.pricingVersion > 0L) {
+                                Text(
+                                    text = "${bk.pricingModel} • GST ₹${bk.gstAmount} • Travel Included",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         StatusBadge(status = bk.paymentStatus)
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { onViewInvoice(bk) },
+                            shape = AppButtonShape,
+                            modifier = Modifier.height(46.dp)
+                        ) {
+                            Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(s.t("Invoice", "इनवॉइस"))
+                        }
                         if (bk.status !in setOf("CANCELLED", "REJECTED") && bk.paymentStatus in setOf("UNPAID", "PARTIALLY_PAID")) {
                             FilledTonalButton(onClick = { onPayBooking(bk) }, shape = AppButtonShape, modifier = Modifier.weight(1f).height(46.dp)) {
                                 Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(s.t("Pay via UPI / Cash", "UPI / नकद भुगतान"))
+                                Text(s.t("Pay", "भुगतान"))
                             }
                         }
                         if (bk.status !in setOf("COMPLETED", "CANCELLED", "REJECTED")) {
-                            OutlinedButton(onClick = { onCancelBooking(bk.id) }, shape = AppButtonShape, modifier = Modifier.weight(1f).height(46.dp)) {
+                            OutlinedButton(onClick = { onCancelBooking(bk.id) }, shape = AppButtonShape, modifier = Modifier.height(46.dp)) {
                                 Text(s.cancel)
                             }
                         }
                         if (bk.status == "COMPLETED" && bk.rating == 0L) {
                             Button(onClick = { onReviewBooking(bk) }, shape = AppButtonShape, modifier = Modifier.weight(1f).height(46.dp)) {
-                                Text(s.t("Leave Review", "समीक्षा दें"))
+                                Text(s.t("Review", "समीक्षा"))
                             }
                         }
                     }
@@ -1480,6 +1692,7 @@ private fun PatientPaymentsAndMedicineTab(
     primaryPatient: PatientProfile?,
     isBusy: Boolean,
     onSubmitBookingPayment: (ServiceBooking) -> Unit,
+    onViewInvoice: (ServiceBooking) -> Unit,
     onPlaceMedicineOrder: (
         patientName: String,
         deliveryAddress: String,
@@ -1628,18 +1841,30 @@ private fun PatientPaymentsAndMedicineTab(
                             }
                             StatusBadge(bk.paymentStatus)
                         }
+                        val receiptLine = if (bk.pricingVersion > 0L) {
+                            "Taxable ₹${bk.taxableAmount} + GST (${ServicePricingEngine.formatRate(bk.gstRatePercent)}%) ₹${bk.gstAmount} • Travel Included = Final ₹${bk.finalAmount}"
+                        } else {
+                            "Service ₹${bk.serviceAmount} + Extra ₹${bk.additionalCharges} - Disc ₹${bk.discount} = Final ₹${bk.finalAmount}"
+                        }
                         Text(
-                            text = "Service ₹${bk.serviceAmount} + Extra ₹${bk.additionalCharges} - Disc ₹${bk.discount} = Final ₹${bk.finalAmount}",
+                            text = receiptLine,
                             style = MaterialTheme.typography.bodySmall
                         )
                         if (bk.upiReference.isNotBlank()) {
                             Text("UTR/Ref: ${bk.upiReference}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
-                        if (bk.paymentStatus in setOf("UNPAID", "PARTIALLY_PAID") && bk.status !in setOf("CANCELLED", "REJECTED")) {
-                            FilledTonalButton(onClick = { onSubmitBookingPayment(bk) }) {
-                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(s.t("Pay Now via UPI App / Cash", "UPI ऐप / नकद से भुगतान करें"))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { onViewInvoice(bk) }, shape = AppButtonShape) {
+                                Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(s.t("View Invoice", "इनवॉइस देखें"))
+                            }
+                            if (bk.paymentStatus in setOf("UNPAID", "PARTIALLY_PAID") && bk.status !in setOf("CANCELLED", "REJECTED")) {
+                                FilledTonalButton(onClick = { onSubmitBookingPayment(bk) }, shape = AppButtonShape) {
+                                    Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(s.t("Pay Now", "भुगतान करें"))
+                                }
                             }
                         }
                     }

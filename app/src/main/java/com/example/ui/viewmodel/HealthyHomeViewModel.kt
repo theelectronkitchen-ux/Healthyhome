@@ -12,13 +12,20 @@ import com.example.data.model.AttendanceRecord
 import com.example.data.model.AuditLog
 import com.example.data.model.CaregiverProfile
 import com.example.data.model.CompanySettings
+import com.example.data.model.HealthcareService
 import com.example.data.model.MedicineOrder
 import com.example.data.model.PatientProfile
 import com.example.data.model.PendingDocumentDraft
 import com.example.data.model.PendingProfilePhotoDraft
+import com.example.data.model.PendingServiceImageDraft
 import com.example.data.model.ProfileAccountStatus
 import com.example.data.model.ProfilePhotoUploadState
 import com.example.data.model.ServiceBooking
+import com.example.data.model.ServiceImageUploadState
+import com.example.data.model.ServiceLifecycleStatus
+import com.example.data.model.ServicePriceHistory
+import com.example.data.model.ServicePricingEngine
+import com.example.data.model.ServicePricingModel
 import com.example.data.model.SupportComplaint
 import com.example.data.model.UserDocument
 import com.example.data.model.UserProfile
@@ -28,7 +35,9 @@ import com.example.data.remote.UiState
 import com.example.data.remote.unwrapFirestoreError
 import com.example.data.repository.HealthcareRepository
 import com.example.data.util.ProfilePictureStorageHelper
+import com.example.data.util.ServiceImageStorageHelper
 import com.example.data.util.UploadedProfilePhotoAsset
+import com.example.data.util.UploadedServiceImageAsset
 import com.example.data.util.WallpaperStorageHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +67,9 @@ class HealthyHomeViewModel(
 
     private val _profilePhotoUploadState = MutableStateFlow(ProfilePhotoUploadState())
     val profilePhotoUploadState: StateFlow<ProfilePhotoUploadState> = _profilePhotoUploadState.asStateFlow()
+
+    private val _serviceImageUploadState = MutableStateFlow(ServiceImageUploadState())
+    val serviceImageUploadState: StateFlow<ServiceImageUploadState> = _serviceImageUploadState.asStateFlow()
 
     private fun <T> Flow<T>.toSafeUiState(tag: String): StateFlow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
@@ -162,6 +174,19 @@ class HealthyHomeViewModel(
     val activeWallpapers: StateFlow<List<AppWallpaper>> =
         repository.observeActiveWallpapers(currentUserId)
             .toSafeList("active_wallpapers")
+
+    // Dynamic Service & Pricing Management streams
+    val allServices: StateFlow<List<HealthcareService>> =
+        (if (isAdminUser) repository.observeAllServices(currentUserId) else flowOf(emptyList()))
+            .toSafeList("all_services")
+
+    val publishedServices: StateFlow<List<HealthcareService>> =
+        repository.observePublishedServices(currentUserId)
+            .toSafeList("published_services")
+
+    val servicePriceHistory: StateFlow<List<ServicePriceHistory>> =
+        (if (isAdminUser) repository.observeServicePriceHistory(currentUserId) else flowOf(emptyList()))
+            .toSafeList("service_price_history")
 
     fun clearToast() {
         _toastMessage.value = null
@@ -1006,6 +1031,158 @@ class HealthyHomeViewModel(
                 _toastMessage.value = "Wallpaper deleted"
             }.onFailure {
                 _toastMessage.value = it.localizedMessage ?: "Failed to delete wallpaper"
+            }
+        }
+    }
+
+    // --- DYNAMIC SERVICE & PRICING MANAGEMENT ---
+
+    fun adminSaveService(
+        existing: HealthcareService?,
+        draft: HealthcareService,
+        pendingImageDraft: PendingServiceImageDraft?,
+        changeReason: String,
+        onDone: () -> Unit
+    ) {
+        if (!isAdminUser) {
+            _toastMessage.value = "Only authorized Admin users can manage services."
+            return
+        }
+        val requirePublish = draft.status == ServiceLifecycleStatus.PUBLISHED || draft.active
+        val validationError = ServicePricingEngine.validateServiceDraft(
+            service = draft,
+            hasPendingImage = pendingImageDraft != null,
+            requirePublishReady = requirePublish
+        )
+        if (validationError != null) {
+            _toastMessage.value = validationError
+            return
+        }
+
+        viewModelScope.launch {
+            _busy.value = true
+            val targetServiceId = existing?.id?.takeIf { it.isNotBlank() } ?: repository.generateNewServiceId()
+            var uploadedAsset: UploadedServiceImageAsset? = null
+
+            if (pendingImageDraft != null) {
+                _serviceImageUploadState.value = ServiceImageUploadState(
+                    inProgress = true,
+                    progress = 0.08f,
+                    statusLabel = "Uploading service image..."
+                )
+                val uploadRes: Result<UploadedServiceImageAsset> = ServiceImageStorageHelper.uploadServiceImage(
+                    serviceId = targetServiceId,
+                    draft = pendingImageDraft
+                ) { fraction ->
+                    _serviceImageUploadState.value = ServiceImageUploadState(
+                        inProgress = true,
+                        progress = fraction,
+                        statusLabel = "Uploading service image (${(fraction * 100).toInt()}%)..."
+                    )
+                }
+                _serviceImageUploadState.value = ServiceImageUploadState()
+
+                val assetOrNull = uploadRes.getOrElse { err ->
+                    _busy.value = false
+                    _toastMessage.value = err.localizedMessage
+                        ?: "Service image upload failed. Service was NOT published."
+                    return@launch
+                }
+                uploadedAsset = assetOrNull
+            }
+
+            val saveRes = repository.adminSaveService(
+                existing = existing,
+                draft = draft,
+                targetServiceId = targetServiceId,
+                uploadedImage = uploadedAsset,
+                changeReason = changeReason
+            )
+            _busy.value = false
+            saveRes.onSuccess {
+                val verb = when {
+                    draft.status == ServiceLifecycleStatus.PUBLISHED && draft.active -> "published live"
+                    existing == null -> "saved as draft"
+                    else -> "updated"
+                }
+                _toastMessage.value = "Service '${draft.name.trim()}' $verb."
+                onDone()
+            }.onFailure { err ->
+                if (uploadedAsset != null) {
+                    ServiceImageStorageHelper.deleteOrphanedUpload(uploadedAsset.storagePath)
+                }
+                _toastMessage.value = err.localizedMessage ?: "Failed to save service."
+            }
+        }
+    }
+
+    fun adminChangeServiceStatus(
+        service: HealthcareService,
+        newStatus: String,
+        active: Boolean,
+        reason: String = "",
+        onDone: () -> Unit = {}
+    ) {
+        if (!isAdminUser) {
+            _toastMessage.value = "Only authorized Admin users can change service status."
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.adminChangeServiceStatus(service, newStatus, active, reason)
+            _busy.value = false
+            res.onSuccess {
+                val msg = when (newStatus) {
+                    ServiceLifecycleStatus.PUBLISHED -> "'${service.name}' is now Published & Active."
+                    ServiceLifecycleStatus.INACTIVE -> "'${service.name}' has been deactivated (hidden from new bookings)."
+                    ServiceLifecycleStatus.ARCHIVED -> "'${service.name}' has been archived (historical bookings preserved)."
+                    else -> "'${service.name}' moved to Draft."
+                }
+                _toastMessage.value = msg
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to update service status."
+            }
+        }
+    }
+
+    fun createDynamicBooking(
+        patient: PatientProfile,
+        serviceId: String,
+        pricingModel: ServicePricingModel,
+        quantity: Long,
+        couponCode: String,
+        serviceAddress: String,
+        mapsLink: String,
+        startDate: String,
+        preferredShift: String,
+        medicalRequirements: String,
+        additionalInstructions: String,
+        paymentMethod: String,
+        onSuccess: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.createDynamicBooking(
+                patientProfile = patient,
+                serviceId = serviceId,
+                pricingModel = pricingModel,
+                quantity = quantity,
+                couponCode = couponCode,
+                serviceAddress = serviceAddress,
+                mapsLink = mapsLink,
+                startDate = startDate,
+                preferredShift = preferredShift,
+                medicalRequirements = medicalRequirements,
+                additionalInstructions = additionalInstructions,
+                paymentMethod = paymentMethod
+            )
+            _busy.value = false
+            res.onSuccess { code ->
+                _toastMessage.value = "Booking $code created (PENDING Admin approval)"
+                onSuccess(code)
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to create booking"
             }
         }
     }

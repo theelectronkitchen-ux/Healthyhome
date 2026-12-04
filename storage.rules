@@ -65,5 +65,20 @@ service firebase.storage {
       allow read: if isSignedIn() && (request.auth.uid == nurseUid || isAdmin());
       allow write: if isAdmin() && isValidDocumentUpload();
     }
+
+    function isValidServiceImageUpload() {
+      return request.resource.size > 0 &&
+             request.resource.size <= 5 * 1024 * 1024 &&
+             (request.resource.contentType == 'image/jpeg' ||
+              request.resource.contentType == 'image/jpg' ||
+              request.resource.contentType == 'image/png' ||
+              request.resource.contentType == 'image/webp');
+    }
+
+    match /services/{serviceId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isValidServiceImageUpload();
+      allow delete: if isAdmin();
+    }
   }
 }

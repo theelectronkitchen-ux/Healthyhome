@@ -179,6 +179,22 @@
         "paymentScreenshotBase64": { "type": "string" },
         "rating": { "type": "integer" },
         "reviewComment": { "type": "string" },
+        "serviceId": { "type": "string" },
+        "serviceImageUrl": { "type": "string" },
+        "pricingModel": { "type": "string", "enum": ["FIXED", "DAILY", "WEEKLY", "MONTHLY"] },
+        "unitPrice": { "type": "integer" },
+        "quantity": { "type": "integer" },
+        "originalServiceAmount": { "type": "integer" },
+        "discountType": { "type": "string", "enum": ["NONE", "PERCENTAGE", "FLAT"] },
+        "discountValue": { "type": "number" },
+        "discountCouponCode": { "type": "string" },
+        "taxableAmount": { "type": "integer" },
+        "gstApplicable": { "type": "boolean" },
+        "gstRatePercent": { "type": "number" },
+        "gstAmount": { "type": "integer" },
+        "travelChargesIncluded": { "type": "boolean" },
+        "currency": { "type": "string" },
+        "pricingVersion": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -305,6 +321,78 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "imageUrl", "storagePath", "fileName", "fileSizeBytes", "sortOrder", "active", "uploadedByUid", "createdAt", "updatedAt"]
+    },
+    "HealthcareService": {
+      "title": "HealthcareService",
+      "description": "Admin-managed home healthcare service with mandatory Firebase Storage image, non-hourly pricing models, exclusive configurable GST, and service-specific discounts.",
+      "type": "object",
+      "properties": {
+        "serviceCode": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "imageStoragePath": { "type": "string" },
+        "imageFileName": { "type": "string" },
+        "imageFileSizeBytes": { "type": "integer" },
+        "fixedEnabled": { "type": "boolean" },
+        "fixedPrice": { "type": "integer" },
+        "dailyEnabled": { "type": "boolean" },
+        "dailyPrice": { "type": "integer" },
+        "weeklyEnabled": { "type": "boolean" },
+        "weeklyPrice": { "type": "integer" },
+        "monthlyEnabled": { "type": "boolean" },
+        "monthlyPrice": { "type": "integer" },
+        "gstApplicable": { "type": "boolean" },
+        "gstRatePercent": { "type": "number" },
+        "gstLabel": { "type": "string" },
+        "travelChargesIncluded": { "type": "boolean" },
+        "discountEnabled": { "type": "boolean" },
+        "discountType": { "type": "string", "enum": ["NONE", "PERCENTAGE", "FLAT"] },
+        "discountValue": { "type": "number" },
+        "discountStartDate": { "type": "string" },
+        "discountEndDate": { "type": "string" },
+        "minBookingAmount": { "type": "integer" },
+        "maxDiscountAmount": { "type": "integer" },
+        "couponCode": { "type": "string" },
+        "status": { "type": "string", "enum": ["DRAFT", "PUBLISHED", "INACTIVE", "ARCHIVED"] },
+        "active": { "type": "boolean" },
+        "pricingVersion": { "type": "integer" },
+        "currency": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["serviceCode", "name", "description", "imageUrl", "imageStoragePath", "imageFileName", "imageFileSizeBytes", "fixedEnabled", "fixedPrice", "dailyEnabled", "dailyPrice", "weeklyEnabled", "weeklyPrice", "monthlyEnabled", "monthlyPrice", "gstApplicable", "gstRatePercent", "travelChargesIncluded", "discountEnabled", "discountType", "discountValue", "minBookingAmount", "maxDiscountAmount", "status", "active", "pricingVersion", "currency", "createdByUid", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "ServicePriceHistory": {
+      "title": "ServicePriceHistory",
+      "description": "Immutable audit history of Admin service price, GST, and discount modifications.",
+      "type": "object",
+      "properties": {
+        "serviceId": { "type": "string" },
+        "serviceName": { "type": "string" },
+        "oldPricingSummary": { "type": "string" },
+        "newPricingSummary": { "type": "string" },
+        "oldFixedPrice": { "type": "integer" },
+        "oldDailyPrice": { "type": "integer" },
+        "oldWeeklyPrice": { "type": "integer" },
+        "oldMonthlyPrice": { "type": "integer" },
+        "newFixedPrice": { "type": "integer" },
+        "newDailyPrice": { "type": "integer" },
+        "newWeeklyPrice": { "type": "integer" },
+        "newMonthlyPrice": { "type": "integer" },
+        "oldGstRatePercent": { "type": "number" },
+        "newGstRatePercent": { "type": "number" },
+        "oldDiscountSummary": { "type": "string" },
+        "newDiscountSummary": { "type": "string" },
+        "changedByAdminUid": { "type": "string" },
+        "changedByAdminEmail": { "type": "string" },
+        "changeReason": { "type": "string" },
+        "pricingVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["serviceId", "serviceName", "oldPricingSummary", "newPricingSummary", "oldFixedPrice", "oldDailyPrice", "oldWeeklyPrice", "oldMonthlyPrice", "newFixedPrice", "newDailyPrice", "newWeeklyPrice", "newMonthlyPrice", "oldGstRatePercent", "newGstRatePercent", "oldDiscountSummary", "newDiscountSummary", "changedByAdminUid", "changedByAdminEmail", "pricingVersion", "createdAt"]
     }
   },
   "firestore": {
@@ -359,6 +447,14 @@
     "/wallpapers/{wallpaperId}": {
       "schema": { "$ref": "#/entities/AppWallpaper" },
       "description": "Admin-managed wallpaper catalog stored in Firebase Storage."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/HealthcareService" },
+      "description": "Admin-managed healthcare services with images, non-hourly pricing models, exclusive GST, and service-specific discounts."
+    },
+    "/service_price_history/{historyId}": {
+      "schema": { "$ref": "#/entities/ServicePriceHistory" },
+      "description": "Immutable pricing, GST, and discount change history for Admin audit review."
     }
   }
 }

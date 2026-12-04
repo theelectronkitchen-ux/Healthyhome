@@ -88,6 +88,7 @@ import com.example.ui.components.AppCardShape
 import com.example.ui.components.AppFieldShape
 import com.example.ui.components.AppearanceSettingsCard
 import com.example.ui.components.Base64ImagePreviewDialog
+import com.example.ui.components.BookingInvoiceDialog
 import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.DropdownField
@@ -99,6 +100,8 @@ import com.example.ui.components.StatusBadge
 import com.example.ui.components.matchesMobileQuery
 import com.example.ui.components.tabTransitionSpec
 import com.example.ui.viewmodel.HealthyHomeViewModel
+import com.example.data.model.ServiceLifecycleStatus
+import com.example.data.model.ServicePricingEngine
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -122,11 +125,15 @@ fun AdminDashboardScreen(
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
     val wallpapers by viewModel.allWallpapers.collectAsStateWithLifecycle()
     val wallpaperUploadState by viewModel.wallpaperUploadState.collectAsStateWithLifecycle()
+    val services by viewModel.allServices.collectAsStateWithLifecycle()
+    val servicePriceHistory by viewModel.servicePriceHistory.collectAsStateWithLifecycle()
+    val serviceImageUploadState by viewModel.serviceImageUploadState.collectAsStateWithLifecycle()
     val companySettings by viewModel.companySettings.collectAsStateWithLifecycle()
     val isBusy by viewModel.busy.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showWallpaperManagement by rememberSaveable { mutableStateOf(false) }
+    var showServiceManagement by rememberSaveable { mutableStateOf(false) }
     var overviewMobileQuery by rememberSaveable { mutableStateOf("") }
     var bookingsSearchQuery by rememberSaveable { mutableStateOf("") }
     var bookingStatusFilter by rememberSaveable { mutableStateOf("ALL") }
@@ -138,6 +145,7 @@ fun AdminDashboardScreen(
     var patientSearchMobile by rememberSaveable { mutableStateOf("") }
 
     var manageBooking by remember { mutableStateOf<ServiceBooking?>(null) }
+    var invoiceBooking by remember { mutableStateOf<ServiceBooking?>(null) }
     var reviewCaregiver by remember { mutableStateOf<CaregiverProfile?>(null) }
     var reviewDoc by remember { mutableStateOf<UserDocument?>(null) }
     var inspectPatient by remember { mutableStateOf<PatientProfile?>(null) }
@@ -153,11 +161,31 @@ fun AdminDashboardScreen(
     var messageTarget by remember { mutableStateOf<AdminMessageTarget?>(null) }
     var fullPhotoPreview by remember { mutableStateOf<QuadPhotoPreview?>(null) }
 
-    // Never exit the app directly on Back press: close Wallpaper Management -> return to Overview tab -> exit dialog.
-    BackHandler(enabled = !showWallpaperManagement && selectedTab != 0) {
+    val anyOverlayOpen = showWallpaperManagement || showServiceManagement
+    // Never exit the app directly on Back press: close sub-screens -> return to Overview tab -> exit dialog.
+    BackHandler(enabled = !anyOverlayOpen && selectedTab != 0) {
         selectedTab = 0
     }
-    ConfirmExitBackHandler(enabled = !showWallpaperManagement && selectedTab == 0)
+    ConfirmExitBackHandler(enabled = !anyOverlayOpen && selectedTab == 0)
+
+    if (showServiceManagement) {
+        AdminServiceManagementScreen(
+            services = services,
+            priceHistory = servicePriceHistory,
+            allBookings = bookings,
+            uploadState = serviceImageUploadState,
+            isBusy = isBusy,
+            onBack = { showServiceManagement = false },
+            onMessage = { viewModel.showToast(it) },
+            onSaveService = { existing, draft, pendingImage, reason, onDone ->
+                viewModel.adminSaveService(existing, draft, pendingImage, reason, onDone)
+            },
+            onChangeStatus = { svc, status, active, reason, onDone ->
+                viewModel.adminChangeServiceStatus(svc, status, active, reason, onDone)
+            }
+        )
+        return
+    }
 
     if (showWallpaperManagement) {
         AdminWallpaperManagementScreen(
@@ -408,6 +436,60 @@ fun AdminDashboardScreen(
                                         selectedTab = 1
                                     },
                                     modifier = Modifier.weight(1f).testTag("kpi_revenue")
+                                )
+                            }
+                        }
+                    }
+
+                    // Dynamic Service & Pricing Management Entry Card
+                    item {
+                        val liveServicesCount = services.count { it.status == ServiceLifecycleStatus.PUBLISHED && it.active }
+                        Card(
+                            onClick = { showServiceManagement = true },
+                            shape = AppCardShape,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_service_management_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MedicalServices,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.padding(10.dp).size(22.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = s.t("Service & Pricing Management", "सेवा एवं मूल्य प्रबंधन"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = s.t(
+                                            "${services.size} total • $liveServicesCount published live • GST & Offers",
+                                            "${services.size} कुल • $liveServicesCount लाइव प्रकाशित • GST व ऑफर"
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = s.t("Open Service & Pricing Management", "सेवा प्रबंधन खोलें"),
+                                    tint = MaterialTheme.colorScheme.secondary
                                 )
                             }
                         }
@@ -1244,6 +1326,50 @@ fun AdminDashboardScreen(
                         item { OutlinedTextField(upiPayee, { upiPayee = it }, label = { Text("UPI Payee Name") }, singleLine = true, shape = AppFieldShape, modifier = Modifier.fillMaxWidth()) }
                         item {
                             Card(
+                                onClick = { showServiceManagement = true },
+                                shape = AppCardShape,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_open_service_management_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MedicalServices,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = s.t("Service & Pricing Management", "सेवा एवं मूल्य प्रबंधन"),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = s.t(
+                                                "Manage service images, Fixed/Daily/Weekly/Monthly pricing, GST & offers (${services.size})",
+                                                "सेवा छवियाँ, मूल्य, GST व ऑफर प्रबंधित करें (${services.size})"
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            Card(
                                 onClick = { showWallpaperManagement = true },
                                 shape = AppCardShape,
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -1388,7 +1514,36 @@ fun AdminDashboardScreen(
             shape = RoundedCornerShape(22.dp),
             title = { Text("Manage ${bk.bookingCode}") },
             text = {
-                LazyColumn(modifier = Modifier.height(400.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(modifier = Modifier.height(420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (bk.pricingVersion > 0L) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = "Locked Snapshot v${bk.pricingVersion} • ${bk.pricingModel} (₹${bk.unitPrice} × ${bk.quantity})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Taxable: ₹${bk.taxableAmount} • GST (${ServicePricingEngine.formatRate(bk.gstRatePercent)}%): ₹${bk.gstAmount} • Travel Included",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    TextButton(
+                                        onClick = { invoiceBooking = bk },
+                                        contentPadding = PaddingValues(0.dp)
+                                    ) {
+                                        Text("View Full Invoice")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item {
                         DropdownField(
                             label = "Booking Status",
@@ -1663,6 +1818,15 @@ fun AdminDashboardScreen(
             photoUrl = preview.photoUrl,
             isNurse = preview.isNurse,
             onDismiss = { fullPhotoPreview = null }
+        )
+    }
+
+    // Admin Booking Invoice Preview Dialog
+    invoiceBooking?.let { bk ->
+        BookingInvoiceDialog(
+            booking = bk,
+            companySettings = companySettings,
+            onDismiss = { invoiceBooking = null }
         )
     }
 }

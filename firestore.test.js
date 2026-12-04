@@ -508,5 +508,374 @@ test("Wallpaper management allows only verified Admin CRUD and blocks non-admins
   await assertSucceeds(adminDb.collection("wallpapers").doc("wp_001").delete());
 });
 
+test("Dynamic service management rules enforce Admin-only CRUD, mandatory image on publish, soft-archive only, and customer visibility", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const patientDb = testEnv.authenticatedContext(PATIENT_UID, {
+    email: "patient@example.com",
+    email_verified: true,
+  }).firestore();
+  const nurseDb = testEnv.authenticatedContext(NURSE_UID, {
+    email: "nurse@example.com",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  const created = pastDate(8000);
+  const validPublishedService = {
+    serviceCode: "HHH-SV-500001",
+    name: "Post-Surgery Nursing Care",
+    description: "Qualified home nursing with wound dressing, vitals monitoring, and mobility support.",
+    imageUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/services%2Fsvc_001%2Fimg_1.jpg?alt=media",
+    imageStoragePath: "services/svc_001/img_1.jpg",
+    imageFileName: "img_1.jpg",
+    imageFileSizeBytes: 240000,
+    fixedEnabled: true,
+    fixedPrice: 900,
+    dailyEnabled: true,
+    dailyPrice: 1200,
+    weeklyEnabled: true,
+    weeklyPrice: 7800,
+    monthlyEnabled: true,
+    monthlyPrice: 28000,
+    gstApplicable: true,
+    gstRatePercent: 18,
+    gstLabel: "GST 18% (Exclusive)",
+    travelChargesIncluded: true,
+    discountEnabled: true,
+    discountType: "PERCENTAGE",
+    discountValue: 10,
+    discountStartDate: "2026-01-01",
+    discountEndDate: "2027-12-31",
+    minBookingAmount: 1000,
+    maxDiscountAmount: 1500,
+    couponCode: "CARE10",
+    status: "PUBLISHED",
+    active: true,
+    pricingVersion: 1,
+    currency: "INR",
+    createdByUid: ADMIN_UID,
+    updatedByUid: ADMIN_UID,
+    createdAt: created,
+    updatedAt: pastDate(7000),
+  };
+
+  // Unauthenticated, Patient, and Nurse cannot create services
+  await assertFails(unauthDb.collection("services").doc("svc_001").set(validPublishedService));
+  await assertFails(
+    patientDb.collection("services").doc("svc_001").set({
+      ...validPublishedService,
+      createdByUid: PATIENT_UID,
+      updatedByUid: PATIENT_UID,
+    })
+  );
+  await assertFails(
+    nurseDb.collection("services").doc("svc_001").set({
+      ...validPublishedService,
+      createdByUid: NURSE_UID,
+      updatedByUid: NURSE_UID,
+    })
+  );
+
+  // Admin CANNOT publish a service without a valid HTTPS image URL
+  await assertFails(
+    adminDb.collection("services").doc("svc_no_img").set({
+      ...validPublishedService,
+      imageUrl: "",
+      imageStoragePath: "",
+    })
+  );
+
+  // Admin CANNOT create a service with zero enabled pricing models
+  await assertFails(
+    adminDb.collection("services").doc("svc_no_price").set({
+      ...validPublishedService,
+      fixedEnabled: false,
+      fixedPrice: 0,
+      dailyEnabled: false,
+      dailyPrice: 0,
+      weeklyEnabled: false,
+      weeklyPrice: 0,
+      monthlyEnabled: false,
+      monthlyPrice: 0,
+    })
+  );
+
+  // Admin CAN create a valid PUBLISHED service and a DRAFT service without image
+  await assertSucceeds(adminDb.collection("services").doc("svc_001").set(validPublishedService));
+  await assertSucceeds(
+    adminDb.collection("services").doc("svc_draft").set({
+      ...validPublishedService,
+      serviceCode: "HHH-SV-500002",
+      name: "Draft Physiotherapy Package",
+      imageUrl: "",
+      imageStoragePath: "",
+      imageFileName: "",
+      imageFileSizeBytes: 0,
+      status: "DRAFT",
+      active: false,
+    })
+  );
+
+  // Customer CAN query published & active services, and get a published service
+  await assertSucceeds(
+    patientDb
+      .collection("services")
+      .where("status", "==", "PUBLISHED")
+      .where("active", "==", true)
+      .get()
+  );
+  await assertSucceeds(patientDb.collection("services").doc("svc_001").get());
+
+  // Customer CANNOT list unfiltered services or read DRAFT/INACTIVE/ARCHIVED services
+  await assertFails(patientDb.collection("services").get());
+  await assertFails(patientDb.collection("services").doc("svc_draft").get());
+
+  // Customer CANNOT mutate services; Admin CANNOT hard-delete services (soft-archive only)
+  await assertFails(
+    patientDb.collection("services").doc("svc_001").update({
+      dailyPrice: 1,
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertFails(adminDb.collection("services").doc("svc_001").delete());
+
+  // Admin CAN record immutable price history, but nobody can update or delete it
+  const validHistory = {
+    serviceId: "svc_001",
+    serviceName: "Post-Surgery Nursing Care",
+    oldPricingSummary: "Initial service creation",
+    newPricingSummary: "Fixed ₹900 | Daily ₹1200 | Weekly ₹7800 | Monthly ₹28000 • GST 18% Excl.",
+    oldFixedPrice: 0,
+    oldDailyPrice: 0,
+    oldWeeklyPrice: 0,
+    oldMonthlyPrice: 0,
+    newFixedPrice: 900,
+    newDailyPrice: 1200,
+    newWeeklyPrice: 7800,
+    newMonthlyPrice: 28000,
+    oldGstRatePercent: 0,
+    newGstRatePercent: 18,
+    oldDiscountSummary: "None",
+    newDiscountSummary: "10% OFF (Code: CARE10)",
+    changedByAdminUid: ADMIN_UID,
+    changedByAdminEmail: ADMIN_EMAIL,
+    changeReason: "Initial launch pricing",
+    pricingVersion: 1,
+    createdAt: pastDate(5000),
+  };
+
+  await assertFails(
+    patientDb.collection("service_price_history").doc("hist_001").set({
+      ...validHistory,
+      changedByAdminUid: PATIENT_UID,
+    })
+  );
+  await assertSucceeds(adminDb.collection("service_price_history").doc("hist_001").set(validHistory));
+  await assertFails(patientDb.collection("service_price_history").doc("hist_001").get());
+  await assertSucceeds(adminDb.collection("service_price_history").get());
+  await assertFails(
+    adminDb.collection("service_price_history").doc("hist_001").update({
+      changeReason: "Tampered history",
+    })
+  );
+  await assertFails(adminDb.collection("service_price_history").doc("hist_001").delete());
+});
+
+test("Dynamic booking creation enforces server-side pricing snapshot integrity against published service", async () => {
+  const patientDb = testEnv.authenticatedContext(PATIENT_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  const created = pastDate(8000);
+  // Seed a PUBLISHED service: Daily ₹1000, GST 18% exclusive, 10% discount (max ₹500)
+  await assertSucceeds(
+    adminDb.collection("services").doc("svc_live").set({
+      serviceCode: "HHH-SV-600001",
+      name: "Elderly Home Care",
+      description: "Dedicated daily care for senior citizens including vitals and mobility assistance.",
+      imageUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/services%2Fsvc_live%2Fimg.jpg?alt=media",
+      imageStoragePath: "services/svc_live/img.jpg",
+      imageFileName: "img.jpg",
+      imageFileSizeBytes: 180000,
+      fixedEnabled: false,
+      fixedPrice: 0,
+      dailyEnabled: true,
+      dailyPrice: 1000,
+      weeklyEnabled: true,
+      weeklyPrice: 6500,
+      monthlyEnabled: false,
+      monthlyPrice: 0,
+      gstApplicable: true,
+      gstRatePercent: 18,
+      gstLabel: "GST 18% (Exclusive)",
+      travelChargesIncluded: true,
+      discountEnabled: true,
+      discountType: "PERCENTAGE",
+      discountValue: 10,
+      discountStartDate: "",
+      discountEndDate: "",
+      minBookingAmount: 2000,
+      maxDiscountAmount: 500,
+      couponCode: "",
+      status: "PUBLISHED",
+      active: true,
+      pricingVersion: 2,
+      currency: "INR",
+      createdByUid: ADMIN_UID,
+      updatedByUid: ADMIN_UID,
+      createdAt: created,
+      updatedAt: pastDate(6000),
+    })
+  );
+
+  // Seed an ARCHIVED service
+  await assertSucceeds(
+    adminDb.collection("services").doc("svc_archived").set({
+      serviceCode: "HHH-SV-600002",
+      name: "Archived Care Plan",
+      description: "Retired service that should no longer accept new customer bookings.",
+      imageUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/services%2Fsvc_archived%2Fimg.jpg?alt=media",
+      imageStoragePath: "services/svc_archived/img.jpg",
+      imageFileName: "img.jpg",
+      imageFileSizeBytes: 150000,
+      fixedEnabled: true,
+      fixedPrice: 800,
+      dailyEnabled: false,
+      dailyPrice: 0,
+      weeklyEnabled: false,
+      weeklyPrice: 0,
+      monthlyEnabled: false,
+      monthlyPrice: 0,
+      gstApplicable: false,
+      gstRatePercent: 0,
+      gstLabel: "",
+      travelChargesIncluded: true,
+      discountEnabled: false,
+      discountType: "NONE",
+      discountValue: 0,
+      discountStartDate: "",
+      discountEndDate: "",
+      minBookingAmount: 0,
+      maxDiscountAmount: 0,
+      couponCode: "",
+      status: "ARCHIVED",
+      active: false,
+      pricingVersion: 1,
+      currency: "INR",
+      createdByUid: ADMIN_UID,
+      updatedByUid: ADMIN_UID,
+      createdAt: created,
+      updatedAt: pastDate(6000),
+    })
+  );
+
+  // Valid quote: 3 days * ₹1000 = ₹3000; 10% discount = ₹300; Taxable = ₹2700; GST 18% = ₹486; Final = ₹3186
+  const validDynamicBooking = {
+    bookingCode: "HHH-BK-700001",
+    userId: PATIENT_UID,
+    patientProfileId: "pt_001",
+    patientName: "Ramesh Kumar",
+    patientMobile: "9876543210",
+    serviceName: "Elderly Home Care",
+    serviceAddress: "House 12, Kanke Road, Ranchi",
+    startDate: "2026-12-10",
+    preferredShift: "12-Hour Day",
+    durationDays: 3,
+    status: "PENDING",
+    assignedNurseUid: "",
+    serviceAmount: 3000,
+    additionalCharges: 0,
+    discount: 300,
+    finalAmount: 3186,
+    paymentMethod: "UPI",
+    paymentStatus: "UNPAID",
+    serviceId: "svc_live",
+    serviceImageUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/services%2Fsvc_live%2Fimg.jpg?alt=media",
+    pricingModel: "DAILY",
+    unitPrice: 1000,
+    quantity: 3,
+    originalServiceAmount: 3000,
+    discountType: "PERCENTAGE",
+    discountValue: 10,
+    discountCouponCode: "",
+    taxableAmount: 2700,
+    gstApplicable: true,
+    gstRatePercent: 18,
+    gstAmount: 486,
+    travelChargesIncluded: true,
+    currency: "INR",
+    pricingVersion: 2,
+    createdAt: pastDate(3000),
+    updatedAt: pastDate(3000),
+  };
+
+  // Valid booking succeeds
+  await assertSucceeds(patientDb.collection("bookings").doc("bk_dyn_ok").set(validDynamicBooking));
+
+  // Tampered unitPrice (client tries ₹100 instead of ₹1000) -> DENIED
+  await assertFails(
+    patientDb.collection("bookings").doc("bk_dyn_tamper_price").set({
+      ...validDynamicBooking,
+      bookingCode: "HHH-BK-700002",
+      unitPrice: 100,
+      originalServiceAmount: 300,
+      serviceAmount: 300,
+      discount: 0,
+      taxableAmount: 300,
+      gstAmount: 54,
+      finalAmount: 354,
+    })
+  );
+
+  // Tampered GST (client tries GST ₹0 on an 18% GST service) -> DENIED
+  await assertFails(
+    patientDb.collection("bookings").doc("bk_dyn_tamper_gst").set({
+      ...validDynamicBooking,
+      bookingCode: "HHH-BK-700003",
+      gstAmount: 0,
+      finalAmount: 2700,
+    })
+  );
+
+  // Tampered discount exceeding maxDiscountAmount (₹500 cap) -> DENIED
+  await assertFails(
+    patientDb.collection("bookings").doc("bk_dyn_tamper_disc").set({
+      ...validDynamicBooking,
+      bookingCode: "HHH-BK-700004",
+      discount: 1000,
+      taxableAmount: 2000,
+      gstAmount: 360,
+      finalAmount: 2360,
+    })
+  );
+
+  // Booking against an ARCHIVED service -> DENIED
+  await assertFails(
+    patientDb.collection("bookings").doc("bk_dyn_archived").set({
+      ...validDynamicBooking,
+      bookingCode: "HHH-BK-700005",
+      serviceId: "svc_archived",
+      pricingModel: "FIXED",
+      unitPrice: 800,
+      quantity: 1,
+      durationDays: 1,
+      originalServiceAmount: 800,
+      serviceAmount: 800,
+      discount: 0,
+      taxableAmount: 800,
+      gstApplicable: false,
+      gstRatePercent: 0,
+      gstAmount: 0,
+      finalAmount: 800,
+      pricingVersion: 1,
+    })
+  );
+});
+
 
 

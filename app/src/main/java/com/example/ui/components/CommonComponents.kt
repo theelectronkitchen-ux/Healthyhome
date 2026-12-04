@@ -148,9 +148,9 @@ fun StatusBadge(
     val s = appStrings()
     val ext = HealthyHomeThemeTokens.colors
     val (bg, fg) = when (status) {
-        "VERIFIED", "PAID", "COMPLETED", "APPROVED", "REGISTERED", "RESOLVED", "CHECKED_OUT", "ACTIVE" ->
+        "VERIFIED", "PAID", "COMPLETED", "APPROVED", "REGISTERED", "RESOLVED", "CHECKED_OUT", "ACTIVE", "PUBLISHED" ->
             ext.statusVerifiedBg to ext.statusVerifiedFg
-        "PENDING", "PENDING_VERIFICATION", "UNPAID", "OPEN", "ARCHIVED" ->
+        "PENDING", "PENDING_VERIFICATION", "UNPAID", "OPEN", "ARCHIVED", "DRAFT", "INACTIVE" ->
             ext.statusPendingBg to ext.statusPendingFg
         "ADMIN_REVIEW", "UNDER_REVIEW", "CAREGIVER_ASSIGNED", "CONFIRMED", "PARTIALLY_PAID", "RESCHEDULED" ->
             ext.statusReviewBg to ext.statusReviewFg

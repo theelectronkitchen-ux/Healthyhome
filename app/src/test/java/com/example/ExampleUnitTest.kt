@@ -14,7 +14,16 @@ import com.example.data.model.ValidationUtils
 import com.example.data.model.WallpaperConstraints
 import com.example.data.model.WallpaperUploadState
 import com.example.data.model.effectiveAccountStatus
+import com.example.data.model.DiscountEvalStatus
+import com.example.data.model.DiscountType
+import com.example.data.model.HealthcareService
+import com.example.data.model.PendingServiceImageDraft
+import com.example.data.model.ServiceImageConstraints
+import com.example.data.model.ServiceLifecycleStatus
+import com.example.data.model.ServicePricingEngine
+import com.example.data.model.ServicePricingModel
 import com.example.data.util.ProfilePictureStorageHelper
+import com.example.data.util.ServiceImageStorageHelper
 import com.example.data.util.UpiPaymentHelper
 import com.example.ui.components.GreetingPeriod
 import com.example.ui.components.GreetingTimeHelper
@@ -311,5 +320,180 @@ class ExampleUnitTest {
         assertEquals(0xFFF4F7FC.toInt(), BrandDarkTextPrimary.value.shr(32).toInt())
         assertEquals(0xFFAAB8C8.toInt(), BrandDarkTextSecondary.value.shr(32).toInt())
         assertEquals(0xFF344457.toInt(), BrandDarkBorder.value.shr(32).toInt())
+    }
+
+    @Test
+    fun servicePricingModels_excludeHourlyAndSupportOnlyFixedDailyWeeklyMonthly() {
+        val codes = ServicePricingModel.entries.map { it.code }
+        assertEquals(listOf("FIXED", "DAILY", "WEEKLY", "MONTHLY"), codes)
+        assertFalse(codes.any { it.contains("HOUR", ignoreCase = true) })
+    }
+
+    @Test
+    fun servicePricingEngine_calculatesExclusiveGstDiscountsAndTravelIncludedAccurately() {
+        val service = HealthcareService(
+            id = "svc_1",
+            serviceCode = "HHH-SV-100001",
+            name = "Home Nursing Care",
+            description = "Comprehensive 12-hour post-operative nursing care at home.",
+            imageUrl = "https://firebasestorage.googleapis.com/v0/b/demo/o/services%2Fsvc_1%2Fimg.jpg?alt=media",
+            imageStoragePath = "services/svc_1/img.jpg",
+            fixedEnabled = true,
+            fixedPrice = 950L,
+            dailyEnabled = true,
+            dailyPrice = 1200L,
+            weeklyEnabled = true,
+            weeklyPrice = 7500L,
+            monthlyEnabled = true,
+            monthlyPrice = 28000L,
+            gstApplicable = true,
+            gstRatePercent = 18.0,
+            travelChargesIncluded = true,
+            discountEnabled = true,
+            discountType = DiscountType.PERCENTAGE,
+            discountValue = 10.0,
+            discountStartDate = "2026-01-01",
+            discountEndDate = "2026-12-31",
+            minBookingAmount = 2000L,
+            maxDiscountAmount = 500L,
+            couponCode = "CARE10",
+            status = ServiceLifecycleStatus.PUBLISHED,
+            active = true,
+            pricingVersion = 3L
+        )
+
+        // Daily x3 = ₹3600 -> 10% discount with valid case-insensitive coupon = ₹360 -> Taxable ₹3240 -> GST 18% = ₹583 -> Final ₹3823
+        val dailyQuote = ServicePricingEngine.calculateQuote(
+            service = service,
+            pricingModel = ServicePricingModel.DAILY,
+            requestedQuantity = 3L,
+            enteredCouponCode = "care10",
+            todayIso = "2026-06-15"
+        ).getOrThrow()
+        assertEquals(3600L, dailyQuote.originalServiceAmount)
+        assertEquals(DiscountEvalStatus.APPLIED, dailyQuote.discountStatus)
+        assertEquals(360L, dailyQuote.discountAmount)
+        assertEquals(3240L, dailyQuote.taxableAmount)
+        assertEquals(583L, dailyQuote.gstAmount)
+        assertEquals(3823L, dailyQuote.finalPayableAmount)
+        assertTrue(dailyQuote.travelChargesIncluded)
+        assertEquals(3L, dailyQuote.pricingVersion)
+
+        // Monthly x1 = ₹28000 -> 10% = ₹2800, capped at maxDiscountAmount ₹500 -> Taxable ₹27500 -> GST 18% = ₹4950 -> Final ₹32450
+        val monthlyQuote = ServicePricingEngine.calculateQuote(
+            service = service,
+            pricingModel = ServicePricingModel.MONTHLY,
+            requestedQuantity = 1L,
+            enteredCouponCode = "CARE10",
+            todayIso = "2026-06-15"
+        ).getOrThrow()
+        assertEquals(500L, monthlyQuote.discountAmount)
+        assertEquals(27500L, monthlyQuote.taxableAmount)
+        assertEquals(4950L, monthlyQuote.gstAmount)
+        assertEquals(32450L, monthlyQuote.finalPayableAmount)
+
+        // Fixed x1 = ₹950 -> below minBookingAmount ₹2000 -> BELOW_MINIMUM, discount ₹0, GST 18% of 950 = ₹171 -> Final ₹1121
+        val belowMin = ServicePricingEngine.calculateQuote(
+            service = service,
+            pricingModel = ServicePricingModel.FIXED,
+            requestedQuantity = 5L, // FIXED always coerces to 1
+            enteredCouponCode = "CARE10",
+            todayIso = "2026-06-15"
+        ).getOrThrow()
+        assertEquals(1L, belowMin.quantity)
+        assertEquals(DiscountEvalStatus.BELOW_MINIMUM, belowMin.discountStatus)
+        assertEquals(0L, belowMin.discountAmount)
+        assertEquals(171L, belowMin.gstAmount)
+        assertEquals(1121L, belowMin.finalPayableAmount)
+
+        // Missing or wrong coupon -> no discount applied
+        assertEquals(
+            DiscountEvalStatus.COUPON_REQUIRED,
+            ServicePricingEngine.calculateQuote(service, ServicePricingModel.WEEKLY, 1L, "", "2026-06-15").getOrThrow().discountStatus
+        )
+        assertEquals(
+            DiscountEvalStatus.INVALID_COUPON,
+            ServicePricingEngine.calculateQuote(service, ServicePricingModel.WEEKLY, 1L, "WRONG", "2026-06-15").getOrThrow().discountStatus
+        )
+
+        // Expired or not-started discount windows
+        assertEquals(
+            DiscountEvalStatus.NOT_STARTED,
+            ServicePricingEngine.calculateQuote(service, ServicePricingModel.WEEKLY, 1L, "CARE10", "2025-12-31").getOrThrow().discountStatus
+        )
+        assertEquals(
+            DiscountEvalStatus.EXPIRED,
+            ServicePricingEngine.calculateQuote(service, ServicePricingModel.WEEKLY, 1L, "CARE10", "2027-01-01").getOrThrow().discountStatus
+        )
+
+        // Flat discount exceeding original price clamps safely to ₹0 (never negative)
+        val flatOver = service.copy(
+            discountType = DiscountType.FLAT,
+            discountValue = 5000.0,
+            minBookingAmount = 0L,
+            maxDiscountAmount = 0L,
+            couponCode = "",
+            discountStartDate = "",
+            discountEndDate = ""
+        )
+        val clamped = ServicePricingEngine.calculateQuote(flatOver, ServicePricingModel.FIXED, 1L).getOrThrow()
+        assertEquals(950L, clamped.discountAmount)
+        assertEquals(0L, clamped.taxableAmount)
+        assertEquals(0L, clamped.gstAmount)
+        assertEquals(0L, clamped.finalPayableAmount)
+
+        // Disabled pricing model returns failure
+        val onlyFixed = service.copy(dailyEnabled = false)
+        assertTrue(ServicePricingEngine.calculateQuote(onlyFixed, ServicePricingModel.DAILY, 1L).isFailure)
+    }
+
+    @Test
+    fun serviceValidationAndImageFormatHelper_enforceMandatoryImageAndPricingRules() {
+        val baseService = HealthcareService(
+            id = "svc_2",
+            serviceCode = "HHH-SV-200001",
+            name = "Physiotherapy at Home",
+            description = "Licensed home physiotherapist for ortho and post-stroke rehab.",
+            fixedEnabled = true,
+            fixedPrice = 700L,
+            gstApplicable = true,
+            gstRatePercent = 5.0,
+            status = ServiceLifecycleStatus.DRAFT,
+            active = false
+        )
+
+        // Draft without image is valid; publishing without image is blocked
+        assertEquals(null, ServicePricingEngine.validateServiceDraft(baseService, hasPendingImage = false, requirePublishReady = false))
+        assertTrue(ServicePricingEngine.validateServiceDraft(baseService, hasPendingImage = false, requirePublishReady = true) != null)
+        assertEquals(null, ServicePricingEngine.validateServiceDraft(baseService, hasPendingImage = true, requirePublishReady = true))
+
+        // Zero enabled pricing models rejected
+        val noModels = baseService.copy(fixedEnabled = false, fixedPrice = 0L)
+        assertTrue(ServicePricingEngine.validateServiceDraft(noModels, hasPendingImage = true, requirePublishReady = true) != null)
+
+        // GST > 28% rejected
+        val badGst = baseService.copy(gstRatePercent = 30.0)
+        assertTrue(ServicePricingEngine.validateServiceDraft(badGst, hasPendingImage = true, requirePublishReady = true) != null)
+
+        // hasPricingChanged detects price, GST, and discount edits
+        assertFalse(ServicePricingEngine.hasPricingChanged(baseService, baseService.copy(name = "Updated Name")))
+        assertTrue(ServicePricingEngine.hasPricingChanged(baseService, baseService.copy(fixedPrice = 800L)))
+        assertTrue(ServicePricingEngine.hasPricingChanged(baseService, baseService.copy(gstRatePercent = 12.0)))
+        assertTrue(ServicePricingEngine.hasPricingChanged(baseService, baseService.copy(discountEnabled = true, discountType = DiscountType.FLAT, discountValue = 100.0)))
+
+        // Supported image formats: JPG, JPEG, PNG, WebP only
+        assertTrue(ServiceImageStorageHelper.isSupportedFormat("image/jpeg", "care.jpg"))
+        assertTrue(ServiceImageStorageHelper.isSupportedFormat("image/jpg", "care.JPEG"))
+        assertTrue(ServiceImageStorageHelper.isSupportedFormat("image/png", "care.png"))
+        assertTrue(ServiceImageStorageHelper.isSupportedFormat("image/webp", "care.webp"))
+        assertTrue(ServiceImageStorageHelper.isSupportedFormat(null, "banner.WEBP"))
+        assertFalse(ServiceImageStorageHelper.isSupportedFormat("image/gif", "anim.gif"))
+        assertFalse(ServiceImageStorageHelper.isSupportedFormat("application/pdf", "brochure.pdf"))
+        assertFalse(ServiceImageStorageHelper.isSupportedFormat("image/svg+xml", "icon.svg"))
+        assertEquals(5L * 1024L * 1024L, ServiceImageConstraints.MAX_UPLOAD_BYTES)
+
+        val d1 = PendingServiceImageDraft(byteArrayOf(1, 2, 3), "image/jpeg", "jpg", "a.jpg")
+        val d2 = PendingServiceImageDraft(byteArrayOf(1, 2, 3), "image/jpeg", "jpg", "a.jpg")
+        assertEquals(d1, d2)
     }
 }

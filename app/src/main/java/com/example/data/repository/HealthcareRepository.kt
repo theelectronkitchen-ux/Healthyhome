@@ -9,11 +9,17 @@ import com.example.data.model.AuditLog
 import com.example.data.model.CaregiverProfile
 import com.example.data.model.CompanyDefaults
 import com.example.data.model.CompanySettings
+import com.example.data.model.DiscountType
+import com.example.data.model.HealthcareService
 import com.example.data.model.MedicineOrder
 import com.example.data.model.PatientProfile
 import com.example.data.model.PendingDocumentDraft
 import com.example.data.model.ProfileAccountStatus
 import com.example.data.model.ServiceBooking
+import com.example.data.model.ServiceLifecycleStatus
+import com.example.data.model.ServicePriceHistory
+import com.example.data.model.ServicePricingEngine
+import com.example.data.model.ServicePricingModel
 import com.example.data.model.SupportComplaint
 import com.example.data.model.UserDocument
 import com.example.data.model.UserProfile
@@ -23,6 +29,7 @@ import com.example.data.remote.OperationType
 import com.example.data.remote.handleFirestoreError
 import com.example.data.remote.unwrapFirestoreError
 import com.example.data.util.ProfilePictureStorageHelper
+import com.example.data.util.UploadedServiceImageAsset
 import com.example.data.util.UploadedWallpaperAsset
 import com.example.data.util.WallpaperStorageHelper
 import com.google.firebase.Firebase
@@ -1301,7 +1308,11 @@ class HealthcareRepository(
                 return Result.failure(IllegalStateException("Assign a verified nurse before marking booking CONFIRMED."))
             }
 
-            val finalAmt = (serviceAmount + additionalCharges - discount).coerceAtLeast(0)
+            val finalAmt = if (booking.pricingVersion > 0L) {
+                (serviceAmount - discount).coerceAtLeast(0) + booking.gstAmount.toInt() + additionalCharges.coerceAtLeast(0)
+            } else {
+                (serviceAmount + additionalCharges - discount).coerceAtLeast(0)
+            }
             val nurseUid = assignedNurse?.userId ?: booking.assignedNurseUid
             val nurseName = assignedNurse?.fullName ?: booking.assignedNurseName
             val nurseCode = assignedNurse?.nurseCode ?: booking.assignedNurseCode
@@ -1921,6 +1932,455 @@ class HealthcareRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- DYNAMIC SERVICE & PRICING MANAGEMENT ---
+
+    fun generateNewServiceId(): String = db.collection("services").document().id
+
+    fun observeAllServices(adminUid: String): Flow<List<HealthcareService>> =
+        db.collection("services")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(HealthcareService::class.java, estimate)
+                    .sortedWith(
+                        compareBy<HealthcareService> {
+                            when (it.status) {
+                                ServiceLifecycleStatus.PUBLISHED -> 0
+                                ServiceLifecycleStatus.DRAFT -> 1
+                                ServiceLifecycleStatus.INACTIVE -> 2
+                                else -> 3
+                            }
+                        }.thenBy { it.name.lowercase(Locale.US) }
+                    )
+            }
+            .logFirestoreErrors(OperationType.LIST, "services", adminUid)
+
+    /**
+     * Real-time stream of PUBLISHED & active services for Customer Portal.
+     * Uses two equality filters matching Firestore security rules (no composite index required).
+     */
+    fun observePublishedServices(uid: String): Flow<List<HealthcareService>> =
+        db.collection("services")
+            .whereEqualTo("status", ServiceLifecycleStatus.PUBLISHED)
+            .whereEqualTo("active", true)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(HealthcareService::class.java, estimate)
+                    .filter { it.isCustomerBookable() }
+                    .sortedBy { it.name.lowercase(Locale.US) }
+            }
+            .logFirestoreErrors(OperationType.LIST, "services", uid)
+
+    fun observeServicePriceHistory(adminUid: String): Flow<List<ServicePriceHistory>> =
+        db.collection("service_price_history")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(ServicePriceHistory::class.java, estimate)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+            .logFirestoreErrors(OperationType.LIST, "service_price_history", adminUid)
+
+    suspend fun adminSaveService(
+        existing: HealthcareService?,
+        draft: HealthcareService,
+        targetServiceId: String,
+        uploadedImage: UploadedServiceImageAsset?,
+        changeReason: String
+    ): Result<String> {
+        val docId = existing?.id?.takeIf { it.isNotBlank() } ?: targetServiceId.ifBlank { generateNewServiceId() }
+        val path = "services/$docId"
+        return try {
+            val uid = requireUid()
+            val adminEmail = (auth.currentUser?.email ?: "admin").take(160)
+
+            val resolvedImageUrl = uploadedImage?.imageUrl ?: draft.imageUrl.trim()
+            val resolvedStoragePath = uploadedImage?.storagePath ?: draft.imageStoragePath.trim()
+            val resolvedFileName = uploadedImage?.fileName ?: draft.imageFileName.trim()
+            val resolvedFileSize = uploadedImage?.fileSizeBytes ?: draft.imageFileSizeBytes.coerceAtLeast(0L)
+
+            val safeStatus = draft.status.takeIf { it in ServiceLifecycleStatus.all } ?: ServiceLifecycleStatus.DRAFT
+            val safeActive = safeStatus == ServiceLifecycleStatus.PUBLISHED && draft.active
+
+            val candidate = draft.copy(
+                id = docId,
+                name = draft.name.trim().take(100),
+                description = draft.description.trim().take(1000),
+                imageUrl = resolvedImageUrl.take(1000),
+                imageStoragePath = resolvedStoragePath.take(300),
+                imageFileName = resolvedFileName.take(180),
+                imageFileSizeBytes = resolvedFileSize.coerceIn(0L, 5_242_880L),
+                fixedPrice = if (draft.fixedEnabled) draft.fixedPrice.coerceIn(0L, 1_000_000L) else 0L,
+                dailyPrice = if (draft.dailyEnabled) draft.dailyPrice.coerceIn(0L, 1_000_000L) else 0L,
+                weeklyPrice = if (draft.weeklyEnabled) draft.weeklyPrice.coerceIn(0L, 1_000_000L) else 0L,
+                monthlyPrice = if (draft.monthlyEnabled) draft.monthlyPrice.coerceIn(0L, 1_000_000L) else 0L,
+                gstRatePercent = if (draft.gstApplicable) draft.gstRatePercent.coerceIn(0.0, 28.0) else 0.0,
+                gstLabel = draft.gstLabel.trim().take(60),
+                travelChargesIncluded = true,
+                discountType = if (draft.discountEnabled && draft.discountType in setOf(DiscountType.PERCENTAGE, DiscountType.FLAT)) {
+                    draft.discountType
+                } else {
+                    DiscountType.NONE
+                },
+                discountValue = if (draft.discountEnabled) draft.discountValue.coerceAtLeast(0.0) else 0.0,
+                discountStartDate = if (draft.discountEnabled) draft.discountStartDate.trim().take(20) else "",
+                discountEndDate = if (draft.discountEnabled) draft.discountEndDate.trim().take(20) else "",
+                minBookingAmount = if (draft.discountEnabled) draft.minBookingAmount.coerceIn(0L, 1_000_000L) else 0L,
+                maxDiscountAmount = if (draft.discountEnabled) draft.maxDiscountAmount.coerceIn(0L, 500_000L) else 0L,
+                couponCode = if (draft.discountEnabled) draft.couponCode.trim().uppercase(Locale.US).take(40) else "",
+                status = safeStatus,
+                active = safeActive,
+                currency = "INR"
+            )
+
+            val validationError = ServicePricingEngine.validateServiceDraft(
+                service = candidate,
+                hasPendingImage = false,
+                requirePublishReady = safeStatus == ServiceLifecycleStatus.PUBLISHED || safeActive
+            )
+            if (validationError != null) {
+                return Result.failure(IllegalArgumentException(validationError))
+            }
+
+            val serviceRef = db.collection("services").document(docId)
+            val safeReason = changeReason.trim().take(300)
+
+            if (existing == null) {
+                val serviceCode = ValidationUtils.generateCode("SV")
+                val payload = mapOf<String, Any>(
+                    "serviceCode" to serviceCode,
+                    "name" to candidate.name,
+                    "description" to candidate.description,
+                    "imageUrl" to candidate.imageUrl,
+                    "imageStoragePath" to candidate.imageStoragePath,
+                    "imageFileName" to candidate.imageFileName,
+                    "imageFileSizeBytes" to candidate.imageFileSizeBytes,
+                    "fixedEnabled" to candidate.fixedEnabled,
+                    "fixedPrice" to candidate.fixedPrice,
+                    "dailyEnabled" to candidate.dailyEnabled,
+                    "dailyPrice" to candidate.dailyPrice,
+                    "weeklyEnabled" to candidate.weeklyEnabled,
+                    "weeklyPrice" to candidate.weeklyPrice,
+                    "monthlyEnabled" to candidate.monthlyEnabled,
+                    "monthlyPrice" to candidate.monthlyPrice,
+                    "gstApplicable" to candidate.gstApplicable,
+                    "gstRatePercent" to candidate.gstRatePercent,
+                    "gstLabel" to candidate.gstLabel,
+                    "travelChargesIncluded" to true,
+                    "discountEnabled" to candidate.discountEnabled,
+                    "discountType" to candidate.discountType,
+                    "discountValue" to candidate.discountValue,
+                    "discountStartDate" to candidate.discountStartDate,
+                    "discountEndDate" to candidate.discountEndDate,
+                    "minBookingAmount" to candidate.minBookingAmount,
+                    "maxDiscountAmount" to candidate.maxDiscountAmount,
+                    "couponCode" to candidate.couponCode,
+                    "status" to candidate.status,
+                    "active" to candidate.active,
+                    "pricingVersion" to 1L,
+                    "currency" to "INR",
+                    "createdByUid" to uid,
+                    "updatedByUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                serviceRef.set(payload).await()
+
+                val historyRef = db.collection("service_price_history").document()
+                historyRef.set(
+                    mapOf<String, Any>(
+                        "serviceId" to docId,
+                        "serviceName" to candidate.name,
+                        "oldPricingSummary" to "Initial service creation",
+                        "newPricingSummary" to ServicePricingEngine.formatPricingSummary(candidate).take(300),
+                        "oldFixedPrice" to 0L,
+                        "oldDailyPrice" to 0L,
+                        "oldWeeklyPrice" to 0L,
+                        "oldMonthlyPrice" to 0L,
+                        "newFixedPrice" to candidate.fixedPrice,
+                        "newDailyPrice" to candidate.dailyPrice,
+                        "newWeeklyPrice" to candidate.weeklyPrice,
+                        "newMonthlyPrice" to candidate.monthlyPrice,
+                        "oldGstRatePercent" to 0.0,
+                        "newGstRatePercent" to candidate.gstRatePercent,
+                        "oldDiscountSummary" to "No Offer",
+                        "newDiscountSummary" to ServicePricingEngine.formatDiscountSummary(candidate).take(200),
+                        "changedByAdminUid" to uid,
+                        "changedByAdminEmail" to adminEmail,
+                        "changeReason" to safeReason.ifBlank { "Created service ($safeStatus)" },
+                        "pricingVersion" to 1L,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+
+                writeAuditLog(
+                    "ADMIN",
+                    "SERVICE_CREATED",
+                    "services",
+                    docId,
+                    "Created service '${candidate.name}' ($serviceCode) as $safeStatus — ${ServicePricingEngine.formatPricingSummary(candidate)}"
+                )
+            } else {
+                // Transaction ensures atomic pricingVersion increment & immutable price history log
+                val newVersion = db.runTransaction { tx ->
+                    val currentSnap = tx.get(serviceRef)
+                    val current = currentSnap.toObject(HealthcareService::class.java)
+                        ?: existing
+                    val pricingChanged = ServicePricingEngine.hasPricingChanged(current, candidate)
+                    val nextVersion = if (pricingChanged) current.pricingVersion.coerceAtLeast(1L) + 1L else current.pricingVersion.coerceAtLeast(1L)
+
+                    tx.update(
+                        serviceRef,
+                        mapOf<String, Any>(
+                            "name" to candidate.name,
+                            "description" to candidate.description,
+                            "imageUrl" to candidate.imageUrl,
+                            "imageStoragePath" to candidate.imageStoragePath,
+                            "imageFileName" to candidate.imageFileName,
+                            "imageFileSizeBytes" to candidate.imageFileSizeBytes,
+                            "fixedEnabled" to candidate.fixedEnabled,
+                            "fixedPrice" to candidate.fixedPrice,
+                            "dailyEnabled" to candidate.dailyEnabled,
+                            "dailyPrice" to candidate.dailyPrice,
+                            "weeklyEnabled" to candidate.weeklyEnabled,
+                            "weeklyPrice" to candidate.weeklyPrice,
+                            "monthlyEnabled" to candidate.monthlyEnabled,
+                            "monthlyPrice" to candidate.monthlyPrice,
+                            "gstApplicable" to candidate.gstApplicable,
+                            "gstRatePercent" to candidate.gstRatePercent,
+                            "gstLabel" to candidate.gstLabel,
+                            "travelChargesIncluded" to true,
+                            "discountEnabled" to candidate.discountEnabled,
+                            "discountType" to candidate.discountType,
+                            "discountValue" to candidate.discountValue,
+                            "discountStartDate" to candidate.discountStartDate,
+                            "discountEndDate" to candidate.discountEndDate,
+                            "minBookingAmount" to candidate.minBookingAmount,
+                            "maxDiscountAmount" to candidate.maxDiscountAmount,
+                            "couponCode" to candidate.couponCode,
+                            "status" to candidate.status,
+                            "active" to candidate.active,
+                            "pricingVersion" to nextVersion,
+                            "currency" to "INR",
+                            "updatedByUid" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+
+                    if (pricingChanged) {
+                        val historyRef = db.collection("service_price_history").document()
+                        tx.set(
+                            historyRef,
+                            mapOf<String, Any>(
+                                "serviceId" to docId,
+                                "serviceName" to candidate.name,
+                                "oldPricingSummary" to ServicePricingEngine.formatPricingSummary(current).take(300),
+                                "newPricingSummary" to ServicePricingEngine.formatPricingSummary(candidate).take(300),
+                                "oldFixedPrice" to current.fixedPrice,
+                                "oldDailyPrice" to current.dailyPrice,
+                                "oldWeeklyPrice" to current.weeklyPrice,
+                                "oldMonthlyPrice" to current.monthlyPrice,
+                                "newFixedPrice" to candidate.fixedPrice,
+                                "newDailyPrice" to candidate.dailyPrice,
+                                "newWeeklyPrice" to candidate.weeklyPrice,
+                                "newMonthlyPrice" to candidate.monthlyPrice,
+                                "oldGstRatePercent" to current.gstRatePercent,
+                                "newGstRatePercent" to candidate.gstRatePercent,
+                                "oldDiscountSummary" to ServicePricingEngine.formatDiscountSummary(current).take(200),
+                                "newDiscountSummary" to ServicePricingEngine.formatDiscountSummary(candidate).take(200),
+                                "changedByAdminUid" to uid,
+                                "changedByAdminEmail" to adminEmail,
+                                "changeReason" to safeReason.ifBlank { "Updated pricing/GST/offer (v$nextVersion)" },
+                                "pricingVersion" to nextVersion,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    nextVersion
+                }.await()
+
+                writeAuditLog(
+                    "ADMIN",
+                    "SERVICE_UPDATED",
+                    "services",
+                    docId,
+                    "Updated service '${candidate.name}' (${existing.serviceCode}) v$newVersion [$safeStatus]"
+                )
+            }
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (existing == null) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminChangeServiceStatus(
+        service: HealthcareService,
+        newStatus: String,
+        active: Boolean,
+        reason: String = ""
+    ): Result<Unit> {
+        val path = "services/${service.id}"
+        return try {
+            val uid = requireUid()
+            val safeStatus = newStatus.takeIf { it in ServiceLifecycleStatus.all } ?: ServiceLifecycleStatus.INACTIVE
+            val safeActive = safeStatus == ServiceLifecycleStatus.PUBLISHED && active
+
+            if (safeStatus == ServiceLifecycleStatus.PUBLISHED || safeActive) {
+                val err = ServicePricingEngine.validateServiceDraft(
+                    service = service.copy(status = safeStatus, active = safeActive),
+                    hasPendingImage = false,
+                    requirePublishReady = true
+                )
+                if (err != null) {
+                    return Result.failure(IllegalArgumentException(err))
+                }
+            }
+
+            db.collection("services").document(service.id).update(
+                mapOf<String, Any>(
+                    "status" to safeStatus,
+                    "active" to safeActive,
+                    "updatedByUid" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val action = when (safeStatus) {
+                ServiceLifecycleStatus.PUBLISHED -> if (service.status == ServiceLifecycleStatus.ARCHIVED) "SERVICE_RESTORED" else "SERVICE_PUBLISHED"
+                ServiceLifecycleStatus.INACTIVE -> "SERVICE_DEACTIVATED"
+                ServiceLifecycleStatus.ARCHIVED -> "SERVICE_ARCHIVED"
+                else -> "SERVICE_DRAFTED"
+            }
+            writeAuditLog(
+                "ADMIN",
+                action,
+                "services",
+                service.id,
+                "Set service '${service.name}' (${service.serviceCode}) -> $safeStatus (active=$safeActive)" +
+                    if (reason.isNotBlank()) " — ${reason.trim().take(200)}" else ""
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Creates a booking using the latest published Firestore service document and stores a complete,
+     * immutable pricing snapshot (unit price, quantity, discount, taxable amount, exclusive GST,
+     * travel included, final payable, pricingVersion) so future Admin changes never alter this booking.
+     */
+    suspend fun createDynamicBooking(
+        patientProfile: PatientProfile,
+        serviceId: String,
+        pricingModel: ServicePricingModel,
+        quantity: Long,
+        couponCode: String,
+        serviceAddress: String,
+        mapsLink: String,
+        startDate: String,
+        preferredShift: String,
+        medicalRequirements: String,
+        additionalInstructions: String,
+        paymentMethod: String
+    ): Result<String> {
+        var path = "bookings"
+        return try {
+            val uid = requireUid()
+            val serviceSnap = db.collection("services").document(serviceId).get().await()
+            if (!serviceSnap.exists()) {
+                return Result.failure(IllegalStateException("Selected service is no longer available."))
+            }
+            val liveService = serviceSnap.toObject(HealthcareService::class.java, estimate)
+                ?: return Result.failure(IllegalStateException("Could not load selected service details."))
+            if (!liveService.isCustomerBookable()) {
+                return Result.failure(IllegalStateException("This service is currently inactive or archived and cannot be booked."))
+            }
+
+            val quote = ServicePricingEngine.calculateQuote(
+                service = liveService,
+                pricingModel = pricingModel,
+                requestedQuantity = quantity,
+                enteredCouponCode = couponCode
+            ).getOrElse { return Result.failure(it) }
+
+            val bookingCode = ValidationUtils.generateCode("BK")
+            val docRef = db.collection("bookings").document()
+            path = docRef.path
+
+            val payload = mapOf<String, Any?>(
+                "bookingCode" to bookingCode,
+                "userId" to uid,
+                "patientProfileId" to patientProfile.id,
+                "patientName" to patientProfile.fullName.take(120),
+                "patientMobile" to patientProfile.mobile.take(15),
+                "serviceName" to quote.serviceName.take(100),
+                "serviceAddress" to serviceAddress.trim().take(500),
+                "mapsLink" to mapsLink.trim().take(400).takeIf { it.isNotEmpty() },
+                "startDate" to startDate.trim().take(40),
+                "preferredShift" to preferredShift.trim().take(60),
+                "durationDays" to quote.effectiveDurationDays.coerceIn(1L, 365L),
+                "medicalRequirements" to medicalRequirements.trim().take(600).takeIf { it.isNotEmpty() },
+                "additionalInstructions" to additionalInstructions.trim().take(600).takeIf { it.isNotEmpty() },
+                "status" to "PENDING",
+                "assignedNurseUid" to "",
+                "serviceAmount" to quote.originalServiceAmount,
+                "additionalCharges" to 0L,
+                "discount" to quote.discountAmount,
+                "finalAmount" to quote.finalPayableAmount,
+                "paymentMethod" to if (paymentMethod == "UPI") "UPI" else "CASH",
+                "paymentStatus" to "UNPAID",
+                // Immutable Dynamic Pricing Snapshot
+                "serviceId" to liveService.id,
+                "serviceImageUrl" to quote.serviceImageUrl.take(1000).takeIf { it.isNotEmpty() },
+                "pricingModel" to quote.pricingModel.code,
+                "unitPrice" to quote.unitPrice,
+                "quantity" to quote.quantity,
+                "originalServiceAmount" to quote.originalServiceAmount,
+                "discountType" to quote.discountType,
+                "discountValue" to quote.discountValue,
+                "discountCouponCode" to quote.discountCouponCode.take(40).takeIf { it.isNotEmpty() },
+                "taxableAmount" to quote.taxableAmount,
+                "gstApplicable" to quote.gstApplicable,
+                "gstRatePercent" to quote.gstRatePercent,
+                "gstAmount" to quote.gstAmount,
+                "travelChargesIncluded" to true,
+                "currency" to quote.currency,
+                "pricingVersion" to quote.pricingVersion,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            docRef.set(payload).await()
+
+            sendNotification(
+                targetUserId = uid,
+                titleEn = "Booking Received ($bookingCode)",
+                titleHi = "बुकिंग प्राप्त हुई ($bookingCode)",
+                bodyEn = "Your ${quote.serviceName} (${quote.pricingModel.labelEn}) request for ₹${quote.finalPayableAmount} is PENDING admin review.",
+                bodyHi = "आपका ${quote.serviceName} (₹${quote.finalPayableAmount}) अनुरोध एडमिन समीक्षा के लिए PENDING है।",
+                category = "BOOKING"
+            )
+            writeAuditLog(
+                "PATIENT",
+                "BOOKING_CREATED",
+                "bookings",
+                docRef.id,
+                "Created booking $bookingCode (${quote.serviceName}, ${quote.pricingModel.code} × ${quote.quantity}, ₹${quote.finalPayableAmount}, v${quote.pricingVersion})"
+            )
+            Result.success(bookingCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }

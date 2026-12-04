@@ -195,30 +195,66 @@ service cloud.firestore {
              data.patientMobile is string && data.patientMobile.size() >= 10 && data.patientMobile.size() <= 15 &&
              data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 100 &&
              data.serviceAddress is string && data.serviceAddress.size() >= 4 && data.serviceAddress.size() <= 500 &&
-             isOptionalString(data, 'mapsLink', 400) &&
              data.startDate is string && data.startDate.size() >= 4 && data.startDate.size() <= 40 &&
              data.preferredShift is string && data.preferredShift.size() >= 2 && data.preferredShift.size() <= 60 &&
              data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365 &&
-             isOptionalString(data, 'medicalRequirements', 600) &&
-             isOptionalString(data, 'additionalInstructions', 600) &&
              data.status in ['PENDING', 'ADMIN_REVIEW', 'APPROVED', 'CAREGIVER_ASSIGNED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'REJECTED', 'CANCELLED', 'RESCHEDULED'] &&
              data.assignedNurseUid is string && data.assignedNurseUid.size() <= 128 &&
-             isOptionalString(data, 'assignedNurseName', 120) &&
-             isOptionalString(data, 'assignedNurseCode', 40) &&
-             isOptionalString(data, 'adminNotes', 500) &&
              data.serviceAmount is int && data.serviceAmount >= 0 && data.serviceAmount <= 1000000 &&
              data.additionalCharges is int && data.additionalCharges >= 0 && data.additionalCharges <= 500000 &&
              data.discount is int && data.discount >= 0 && data.discount <= 500000 &&
              data.finalAmount is int && data.finalAmount >= 0 && data.finalAmount <= 1500000 &&
              data.paymentMethod in ['CASH', 'UPI'] &&
              data.paymentStatus in ['UNPAID', 'PENDING_VERIFICATION', 'PARTIALLY_PAID', 'PAID', 'REFUNDED'] &&
+             isOptionalString(data, 'mapsLink', 400) &&
              isOptionalString(data, 'upiReference', 100) &&
              isOptionalString(data, 'paymentNotes', 400) &&
              isOptionalString(data, 'paymentScreenshotBase64', 180000) &&
-             (!('rating' in data) || data.rating == null || (data.rating is int && data.rating >= 0 && data.rating <= 5)) &&
              isOptionalString(data, 'reviewComment', 500) &&
+             (!('rating' in data) || data.rating == null || (data.rating is int && data.rating >= 0 && data.rating <= 5)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function hasValidBookingServiceSnapshot(data) {
+      let svc = get(/databases/$(database)/documents/services/$(data.serviceId)).data;
+      return svc != null &&
+             svc.status == 'PUBLISHED' &&
+             svc.active == true &&
+             (
+               (data.pricingModel == 'FIXED' && svc.fixedEnabled && data.unitPrice == svc.fixedPrice && data.quantity == 1) ||
+               (data.pricingModel == 'DAILY' && svc.dailyEnabled && data.unitPrice == svc.dailyPrice && data.quantity >= 1 && data.quantity <= 365) ||
+               (data.pricingModel == 'WEEKLY' && svc.weeklyEnabled && data.unitPrice == svc.weeklyPrice && data.quantity >= 1 && data.quantity <= 52) ||
+               (data.pricingModel == 'MONTHLY' && svc.monthlyEnabled && data.unitPrice == svc.monthlyPrice && data.quantity >= 1 && data.quantity <= 12)
+             ) &&
+             data.originalServiceAmount == data.unitPrice * data.quantity &&
+             data.serviceAmount == data.originalServiceAmount &&
+             data.additionalCharges == 0 &&
+             data.discount >= 0 &&
+             data.discount <= data.originalServiceAmount &&
+             (
+               data.discount == 0 || (
+                 svc.discountEnabled &&
+                 (svc.minBookingAmount == 0 || data.originalServiceAmount >= svc.minBookingAmount) &&
+                 (svc.maxDiscountAmount == 0 || data.discount <= svc.maxDiscountAmount) &&
+                 (
+                   (svc.discountType == 'FLAT' && data.discount <= svc.discountValue + 1) ||
+                   (svc.discountType == 'PERCENTAGE' && data.discount <= (data.originalServiceAmount * svc.discountValue / 100.0) + 1)
+                 )
+               )
+             ) &&
+             data.taxableAmount == data.originalServiceAmount - data.discount &&
+             data.gstApplicable == svc.gstApplicable &&
+             data.gstRatePercent == (svc.gstApplicable ? svc.gstRatePercent : 0) &&
+             (
+               (!svc.gstApplicable || svc.gstRatePercent == 0)
+                 ? (data.gstAmount == 0)
+                 : (data.gstAmount >= (data.taxableAmount * svc.gstRatePercent / 100.0) - 1 && data.gstAmount <= (data.taxableAmount * svc.gstRatePercent / 100.0) + 1)
+             ) &&
+             data.travelChargesIncluded == true &&
+             data.finalAmount == data.taxableAmount + data.gstAmount &&
+             data.currency == 'INR' &&
+             data.pricingVersion == svc.pricingVersion;
     }
 
     function isValidAttendanceRecord(data) {
@@ -307,6 +343,80 @@ service cloud.firestore {
              data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidHealthcareService(data) {
+      return data.serviceCode is string && data.serviceCode.size() >= 3 && data.serviceCode.size() <= 40 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.description is string && data.description.size() >= 10 && data.description.size() <= 1000 &&
+             data.imageUrl is string && data.imageUrl.size() <= 1000 &&
+             data.imageStoragePath is string && data.imageStoragePath.size() <= 300 &&
+             data.imageFileName is string && data.imageFileName.size() <= 180 &&
+             data.imageFileSizeBytes is int && data.imageFileSizeBytes >= 0 && data.imageFileSizeBytes <= 5242880 &&
+             (
+               (data.status != 'PUBLISHED' && data.active == false) ||
+               (data.imageUrl.size() >= 8 && data.imageUrl.matches('^https://.*') && data.imageStoragePath.size() >= 1)
+             ) &&
+             data.fixedEnabled is bool &&
+             data.fixedPrice is int && data.fixedPrice >= 0 && data.fixedPrice <= 1000000 &&
+             (!data.fixedEnabled || data.fixedPrice > 0) &&
+             data.dailyEnabled is bool &&
+             data.dailyPrice is int && data.dailyPrice >= 0 && data.dailyPrice <= 1000000 &&
+             (!data.dailyEnabled || data.dailyPrice > 0) &&
+             data.weeklyEnabled is bool &&
+             data.weeklyPrice is int && data.weeklyPrice >= 0 && data.weeklyPrice <= 1000000 &&
+             (!data.weeklyEnabled || data.weeklyPrice > 0) &&
+             data.monthlyEnabled is bool &&
+             data.monthlyPrice is int && data.monthlyPrice >= 0 && data.monthlyPrice <= 1000000 &&
+             (!data.monthlyEnabled || data.monthlyPrice > 0) &&
+             (data.fixedEnabled || data.dailyEnabled || data.weeklyEnabled || data.monthlyEnabled) &&
+             data.gstApplicable is bool &&
+             data.gstRatePercent is number && data.gstRatePercent >= 0 && data.gstRatePercent <= 28 &&
+             isOptionalString(data, 'gstLabel', 60) &&
+             data.travelChargesIncluded == true &&
+             data.discountEnabled is bool &&
+             data.discountType in ['NONE', 'PERCENTAGE', 'FLAT'] &&
+             data.discountValue is number && data.discountValue >= 0 && data.discountValue <= 500000 &&
+             (!data.discountEnabled || (data.discountType in ['PERCENTAGE', 'FLAT'] && data.discountValue > 0)) &&
+             (data.discountType != 'PERCENTAGE' || data.discountValue <= 100) &&
+             isOptionalString(data, 'discountStartDate', 20) &&
+             isOptionalString(data, 'discountEndDate', 20) &&
+             data.minBookingAmount is int && data.minBookingAmount >= 0 && data.minBookingAmount <= 1000000 &&
+             data.maxDiscountAmount is int && data.maxDiscountAmount >= 0 && data.maxDiscountAmount <= 500000 &&
+             isOptionalString(data, 'couponCode', 40) &&
+             data.status in ['DRAFT', 'PUBLISHED', 'INACTIVE', 'ARCHIVED'] &&
+             data.active is bool &&
+             (!data.active || data.status == 'PUBLISHED') &&
+             data.pricingVersion is int && data.pricingVersion >= 1 && data.pricingVersion <= 100000 &&
+             data.currency == 'INR' &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidServicePriceHistory(data) {
+      return data.serviceId is string && data.serviceId.size() >= 1 && data.serviceId.size() <= 128 &&
+             data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 100 &&
+             data.oldPricingSummary is string && data.oldPricingSummary.size() <= 300 &&
+             data.newPricingSummary is string && data.newPricingSummary.size() <= 300 &&
+             data.oldFixedPrice is int && data.oldFixedPrice >= 0 &&
+             data.oldDailyPrice is int && data.oldDailyPrice >= 0 &&
+             data.oldWeeklyPrice is int && data.oldWeeklyPrice >= 0 &&
+             data.oldMonthlyPrice is int && data.oldMonthlyPrice >= 0 &&
+             data.newFixedPrice is int && data.newFixedPrice >= 0 &&
+             data.newDailyPrice is int && data.newDailyPrice >= 0 &&
+             data.newWeeklyPrice is int && data.newWeeklyPrice >= 0 &&
+             data.newMonthlyPrice is int && data.newMonthlyPrice >= 0 &&
+             data.oldGstRatePercent is number && data.oldGstRatePercent >= 0 && data.oldGstRatePercent <= 28 &&
+             data.newGstRatePercent is number && data.newGstRatePercent >= 0 && data.newGstRatePercent <= 28 &&
+             data.oldDiscountSummary is string && data.oldDiscountSummary.size() <= 200 &&
+             data.newDiscountSummary is string && data.newDiscountSummary.size() <= 200 &&
+             data.changedByAdminUid is string && data.changedByAdminUid.size() >= 1 && data.changedByAdminUid.size() <= 128 &&
+             data.changedByAdminEmail is string && data.changedByAdminEmail.size() >= 3 && data.changedByAdminEmail.size() <= 160 &&
+             isOptionalString(data, 'changeReason', 300) &&
+             data.pricingVersion is int && data.pricingVersion >= 1 &&
+             isValidTimestamp(data.createdAt);
     }
 
     // 4. COLLECTION RULES
@@ -456,8 +566,9 @@ service cloud.firestore {
                        incoming().paymentStatus == 'UNPAID' &&
                        incoming().assignedNurseUid == '' &&
                        incoming().keys().hasAll(['bookingCode', 'userId', 'patientProfileId', 'patientName', 'patientMobile', 'serviceName', 'serviceAddress', 'startDate', 'preferredShift', 'durationDays', 'status', 'assignedNurseUid', 'serviceAmount', 'additionalCharges', 'discount', 'finalAmount', 'paymentMethod', 'paymentStatus', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['bookingCode', 'userId', 'patientProfileId', 'patientName', 'patientMobile', 'serviceName', 'serviceAddress', 'mapsLink', 'startDate', 'preferredShift', 'durationDays', 'medicalRequirements', 'additionalInstructions', 'status', 'assignedNurseUid', 'assignedNurseName', 'assignedNurseCode', 'adminNotes', 'serviceAmount', 'additionalCharges', 'discount', 'finalAmount', 'paymentMethod', 'paymentStatus', 'upiReference', 'paymentNotes', 'paymentScreenshotBase64', 'rating', 'reviewComment', 'createdAt', 'updatedAt']) &&
-                       isValidServiceBooking(incoming());
+                       incoming().keys().hasOnly(['bookingCode', 'userId', 'patientProfileId', 'patientName', 'patientMobile', 'serviceName', 'serviceAddress', 'mapsLink', 'startDate', 'preferredShift', 'durationDays', 'medicalRequirements', 'additionalInstructions', 'status', 'assignedNurseUid', 'assignedNurseName', 'assignedNurseCode', 'adminNotes', 'serviceAmount', 'additionalCharges', 'discount', 'finalAmount', 'paymentMethod', 'paymentStatus', 'upiReference', 'paymentNotes', 'paymentScreenshotBase64', 'rating', 'reviewComment', 'serviceId', 'serviceImageUrl', 'pricingModel', 'unitPrice', 'quantity', 'originalServiceAmount', 'discountType', 'discountValue', 'discountCouponCode', 'taxableAmount', 'gstApplicable', 'gstRatePercent', 'gstAmount', 'travelChargesIncluded', 'currency', 'pricingVersion', 'createdAt', 'updatedAt']) &&
+                       isValidServiceBooking(incoming()) &&
+                       (!('serviceId' in incoming()) || incoming().serviceId == null || incoming().serviceId == '' || hasValidBookingServiceSnapshot(incoming()));
       allow update: if isSignedIn() &&
                        isValidId(bookingId) &&
                        isValidServiceBooking(incoming()) &&
@@ -633,6 +744,45 @@ service cloud.firestore {
                        incoming().keys().hasAll(['title', 'imageUrl', 'storagePath', 'fileName', 'fileSizeBytes', 'sortOrder', 'active', 'uploadedByUid', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['title', 'imageUrl', 'storagePath', 'fileName', 'fileSizeBytes', 'sortOrder', 'active', 'uploadedByUid', 'createdAt', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(wallpaperId) && isAdmin();
+    }
+
+    match /services/{serviceId} {
+      allow get: if isSignedIn() && isValidId(serviceId) && (isAdmin() || (existing().status == 'PUBLISHED' && existing().active == true));
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || (existing().status == 'PUBLISHED' && existing().active == true));
+      allow create: if isSignedIn() &&
+                       isValidId(serviceId) &&
+                       isAdmin() &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       incoming().keys().hasAll(['serviceCode', 'name', 'description', 'imageUrl', 'imageStoragePath', 'imageFileName', 'imageFileSizeBytes', 'fixedEnabled', 'fixedPrice', 'dailyEnabled', 'dailyPrice', 'weeklyEnabled', 'weeklyPrice', 'monthlyEnabled', 'monthlyPrice', 'gstApplicable', 'gstRatePercent', 'travelChargesIncluded', 'discountEnabled', 'discountType', 'discountValue', 'minBookingAmount', 'maxDiscountAmount', 'status', 'active', 'pricingVersion', 'currency', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['serviceCode', 'name', 'description', 'imageUrl', 'imageStoragePath', 'imageFileName', 'imageFileSizeBytes', 'fixedEnabled', 'fixedPrice', 'dailyEnabled', 'dailyPrice', 'weeklyEnabled', 'weeklyPrice', 'monthlyEnabled', 'monthlyPrice', 'gstApplicable', 'gstRatePercent', 'gstLabel', 'travelChargesIncluded', 'discountEnabled', 'discountType', 'discountValue', 'discountStartDate', 'discountEndDate', 'minBookingAmount', 'maxDiscountAmount', 'couponCode', 'status', 'active', 'pricingVersion', 'currency', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                       isValidHealthcareService(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(serviceId) &&
+                       isAdmin() &&
+                       isValidHealthcareService(incoming()) &&
+                       incoming().serviceCode == existing().serviceCode &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       incoming().pricingVersion >= existing().pricingVersion &&
+                       incoming().keys().hasAll(['serviceCode', 'name', 'description', 'imageUrl', 'imageStoragePath', 'imageFileName', 'imageFileSizeBytes', 'fixedEnabled', 'fixedPrice', 'dailyEnabled', 'dailyPrice', 'weeklyEnabled', 'weeklyPrice', 'monthlyEnabled', 'monthlyPrice', 'gstApplicable', 'gstRatePercent', 'travelChargesIncluded', 'discountEnabled', 'discountType', 'discountValue', 'minBookingAmount', 'maxDiscountAmount', 'status', 'active', 'pricingVersion', 'currency', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['serviceCode', 'name', 'description', 'imageUrl', 'imageStoragePath', 'imageFileName', 'imageFileSizeBytes', 'fixedEnabled', 'fixedPrice', 'dailyEnabled', 'dailyPrice', 'weeklyEnabled', 'weeklyPrice', 'monthlyEnabled', 'monthlyPrice', 'gstApplicable', 'gstRatePercent', 'gstLabel', 'travelChargesIncluded', 'discountEnabled', 'discountType', 'discountValue', 'discountStartDate', 'discountEndDate', 'minBookingAmount', 'maxDiscountAmount', 'couponCode', 'status', 'active', 'pricingVersion', 'currency', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt']);
+      // Soft-archive only; never hard-delete so historical booking references remain intact
+      allow delete: if false;
+    }
+
+    match /service_price_history/{historyId} {
+      allow get: if isSignedIn() && isValidId(historyId) && isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(historyId) &&
+                       isAdmin() &&
+                       incoming().changedByAdminUid == request.auth.uid &&
+                       incoming().keys().hasAll(['serviceId', 'serviceName', 'oldPricingSummary', 'newPricingSummary', 'oldFixedPrice', 'oldDailyPrice', 'oldWeeklyPrice', 'oldMonthlyPrice', 'newFixedPrice', 'newDailyPrice', 'newWeeklyPrice', 'newMonthlyPrice', 'oldGstRatePercent', 'newGstRatePercent', 'oldDiscountSummary', 'newDiscountSummary', 'changedByAdminUid', 'changedByAdminEmail', 'pricingVersion', 'createdAt']) &&
+                       incoming().keys().hasOnly(['serviceId', 'serviceName', 'oldPricingSummary', 'newPricingSummary', 'oldFixedPrice', 'oldDailyPrice', 'oldWeeklyPrice', 'oldMonthlyPrice', 'newFixedPrice', 'newDailyPrice', 'newWeeklyPrice', 'newMonthlyPrice', 'oldGstRatePercent', 'newGstRatePercent', 'oldDiscountSummary', 'newDiscountSummary', 'changedByAdminUid', 'changedByAdminEmail', 'changeReason', 'pricingVersion', 'createdAt']) &&
+                       isValidServicePriceHistory(incoming());
+      allow update, delete: if false;
     }
   }
 }
