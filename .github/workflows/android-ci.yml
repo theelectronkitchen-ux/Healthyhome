@@ -60,13 +60,18 @@ jobs:
             elif [ -n "$DEBUG_KEYSTORE_B64" ]; then
               echo "$DEBUG_KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > debug.keystore
             else
-              echo "::warning::debug.keystore.base64 missing! Generating temporary keystore — Google Sign-In SHA-1 will NOT match Firebase."
-              keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+              echo "::error::debug.keystore.base64 and secret DEBUG_KEYSTORE_BASE64 are BOTH missing! Refusing to generate a random temporary keystore because its SHA-1/SHA-256 will break Firebase Phone Auth (Play Integrity) and Google Sign-In."
+              exit 1
             fi
           fi
+          echo "=== Verified Debug Keystore Fingerprints ==="
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_B64" ]; then
+          if [ -n "$GOOGLE_SERVICES_B64" ]; then
             echo "$GOOGLE_SERVICES_B64" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+          fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::app/google-services.json is missing! Commit it in app/ or set the GOOGLE_SERVICES_JSON_BASE64 GitHub secret."
+            exit 1
           fi
 
       - name: Compile & Run Unit Tests

@@ -547,4 +547,18 @@ class ExampleUnitTest {
                 is AccountRoleAccessGuard.RoleDecision.Denied
         )
     }
+
+    @Test
+    fun phoneOtpValidator_mapsMissingAppIdentifierWithSha256Diagnostics() {
+        val raw = IllegalStateException(
+            "This request is missing a valid app identifier, meaning that Play Integrity checks, and reCAPTCHA checks were unsuccessful."
+        )
+        val mapped = PhoneOtpValidator.mapPhoneAuthException(
+            error = raw,
+            installedSha256 = "7B:5E:59:3C"
+        )
+        assertTrue(mapped.contains("Play Integrity"))
+        assertTrue(mapped.contains("SHA-256"))
+        assertTrue(mapped.contains("7B:5E:59:3C"))
+    }
 }

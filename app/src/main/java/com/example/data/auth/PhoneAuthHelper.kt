@@ -3,6 +3,8 @@ package com.example.data.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import com.example.data.model.ValidationUtils
 import com.google.firebase.Firebase
@@ -18,6 +20,7 @@ import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.tasks.await
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
@@ -57,7 +60,10 @@ object PhoneOtpValidator {
         return "+91 ••••• •$lastFour"
     }
 
-    fun mapPhoneAuthException(error: Throwable): String {
+    fun mapPhoneAuthException(
+        error: Throwable,
+        installedSha256: String? = null
+    ): String {
         if (error is FirebaseNetworkException) {
             return "Network error. Please check your internet connection and try again."
         }
@@ -65,7 +71,7 @@ object PhoneOtpValidator {
             return "Too many OTP requests right now. Please wait a few minutes before requesting another SMS."
         }
         if (error is FirebaseAuthMissingActivityForRecaptchaException) {
-            return "App verification could not launch. Please try again from the active screen."
+            return "App verification (reCAPTCHA) could not launch. Please ensure Chrome or a browser is enabled and retry."
         }
         if (error is FirebaseAuthUserCollisionException) {
             return "This mobile number is already linked to another account. Please sign in directly using Mobile OTP or contact Admin support."
@@ -85,11 +91,14 @@ object PhoneOtpValidator {
         }
         if (error is FirebaseAuthException) {
             val code = error.errorCode.uppercase()
+            val shaHint = if (!installedSha256.isNullOrBlank()) "\nInstalled APK SHA-256: $installedSha256" else ""
             return when {
                 code.contains("QUOTA_EXCEEDED") ->
                     "SMS quota limit reached for this Firebase project. Please try again later or check Firebase Blaze SMS quota."
-                code.contains("CAPTCHA_CHECK_FAILED") || code.contains("APP_NOT_AUTHORIZED") ->
-                    "App verification failed (Play Integrity / reCAPTCHA). Ensure this build's SHA-1/SHA-256 is registered in Firebase Console."
+                code.contains("MISSING_CLIENT_IDENTIFIER") ||
+                    code.contains("CAPTCHA_CHECK_FAILED") ||
+                    code.contains("APP_NOT_AUTHORIZED") ->
+                    "App verification (Play Integrity / reCAPTCHA) failed (${error.errorCode}). Ensure this APK's SHA-1 & SHA-256 are registered in Firebase Console, Play Integrity API is enabled, and the Firebase API key allows reCAPTCHA.$shaHint"
                 code.contains("OPERATION_NOT_ALLOWED") ->
                     "Phone Authentication or India (+91) SMS region is not enabled in Firebase Console."
                 code.contains("CREDENTIAL_ALREADY_IN_USE") ->
@@ -98,7 +107,14 @@ object PhoneOtpValidator {
                     error.localizedMessage ?: "Authentication error (${error.errorCode}). Please try again."
             }
         }
-        return error.localizedMessage ?: "Unable to verify mobile number right now. Please try again."
+        val rawMsg = error.localizedMessage.orEmpty()
+        if (rawMsg.contains("missing a valid app identifier", ignoreCase = true) ||
+            rawMsg.contains("Play Integrity", ignoreCase = true)
+        ) {
+            val shaHint = if (!installedSha256.isNullOrBlank()) "\nInstalled APK SHA-256: $installedSha256" else ""
+            return "App verification (Play Integrity / reCAPTCHA) failed. Confirm this APK's SHA-1 & SHA-256 are added in Firebase Console, Play Integrity API is enabled, and Firebase API key allows firebaseapp.com reCAPTCHA.$shaHint"
+        }
+        return rawMsg.ifBlank { "Unable to verify mobile number right now. Please try again." }
     }
 }
 
@@ -118,9 +134,27 @@ private tailrec fun Context.findHostActivity(): Activity? = when (this) {
     else -> null
 }
 
+private fun readInstalledSigningSha256(context: Context): String? {
+    return try {
+        val pm = context.packageManager
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            info.signingInfo?.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
+        }
+        val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return null
+        val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    } catch (_: Exception) {
+        null
+    }
+}
+
 /**
  * Official Firebase Phone Authentication wrapper supporting:
- * - Standard Mobile OTP Sign-In
+ * - Standard Mobile OTP Sign-In (Play Integrity + reCAPTCHA production verification intact)
  * - Secure Phone Linking (`linkWithCredential`) for existing Google accounts & Admin bootstrap
  * - Secure Admin Phone Update (`updatePhoneNumber`) with fresh OTP verification
  */
@@ -150,6 +184,8 @@ object FirebasePhoneAuthService {
             return
         }
 
+        val installedSha256 = readInstalledSigningSha256(activity)
+
         val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
             override fun onVerificationCompleted(credential: PhoneAuthCredential) {
                 Log.i("PhoneAuth", "Instant/auto phone verification completed.")
@@ -157,8 +193,9 @@ object FirebasePhoneAuthService {
             }
 
             override fun onVerificationFailed(e: FirebaseException) {
-                Log.w("PhoneAuth", "Phone verification failed: ${e.javaClass.simpleName}")
-                onOutcome(PhoneOtpSendOutcome.Error(PhoneOtpValidator.mapPhoneAuthException(e)))
+                val errorCode = (e as? FirebaseAuthException)?.errorCode ?: "FIREBASE_EXCEPTION"
+                Log.w("PhoneAuth", "Phone verification failed [$errorCode] (${e.javaClass.simpleName}): ${e.message}")
+                onOutcome(PhoneOtpSendOutcome.Error(PhoneOtpValidator.mapPhoneAuthException(e, installedSha256)))
             }
 
             override fun onCodeSent(
