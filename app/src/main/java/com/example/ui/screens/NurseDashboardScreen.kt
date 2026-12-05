@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -83,6 +84,7 @@ import com.example.i18n.appStrings
 import com.example.ui.components.AppButtonShape
 import com.example.ui.components.AppearanceSettingsCard
 import com.example.ui.components.Base64ImagePreviewDialog
+import com.example.ui.components.BrandBottomWaveOverlay
 import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.CompanyContactCard
 import com.example.ui.components.ConfirmExitBackHandler
@@ -225,31 +227,42 @@ fun NurseDashboardScreen(
             )
         },
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Dashboard, contentDescription = s.navOverview) },
-                    label = { Text(s.navOverview) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.AssignmentInd, contentDescription = s.navDuties) },
-                    label = { Text(s.navDuties) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.FolderShared, contentDescription = s.navDocuments) },
-                    label = { Text(s.navDocuments) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.Person, contentDescription = s.navProfile) },
-                    label = { Text(s.navProfile) }
-                )
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    NavigationBar(
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        NavigationBarItem(
+                            selected = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            icon = { Icon(Icons.Default.Dashboard, contentDescription = s.navOverview) },
+                            label = { Text(s.navOverview) }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 1,
+                            onClick = { selectedTab = 1 },
+                            icon = { Icon(Icons.Default.AssignmentInd, contentDescription = s.navDuties) },
+                            label = { Text(s.navDuties) }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 2,
+                            onClick = { selectedTab = 2 },
+                            icon = { Icon(Icons.Default.FolderShared, contentDescription = s.navDocuments) },
+                            label = { Text(s.navDocuments) }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 3,
+                            onClick = { selectedTab = 3 },
+                            icon = { Icon(Icons.Default.Person, contentDescription = s.navProfile) },
+                            label = { Text(s.navProfile) }
+                        )
+                    }
+                    BrandBottomWaveOverlay(
+                        waveHeight = 18.dp,
+                        includeSystemNavInset = true
+                    )
+                }
             }
         }
     ) { padding ->

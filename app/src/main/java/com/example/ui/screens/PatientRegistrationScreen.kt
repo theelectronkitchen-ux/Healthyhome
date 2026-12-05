@@ -53,6 +53,7 @@ import com.example.data.model.PendingProfilePhotoDraft
 import com.example.data.model.ValidationUtils
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
+import com.example.ui.components.BrandBottomWaveOverlay
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.DateOfBirthDropdownSection
 import com.example.ui.components.DatePickerDropdownField
@@ -117,7 +118,13 @@ fun PatientRegistrationScreen(
     var dateOfBirth by rememberSaveable { mutableStateOf("1970-01-15") }
     var ageText by rememberSaveable { mutableStateOf((calculateAgeFromIsoDate("1970-01-15") ?: 55).toString()) }
     var gender by rememberSaveable { mutableStateOf("MALE") }
-    var mobile by rememberSaveable { mutableStateOf("") }
+    val verifiedPhoneDigits = remember {
+        runCatching {
+            val raw = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.phoneNumber.orEmpty()
+            com.example.data.auth.PhoneOtpValidator.normalizeTenDigitIndianMobile(raw)
+        }.getOrDefault("")
+    }
+    var mobile by rememberSaveable { mutableStateOf(verifiedPhoneDigits) }
     var alternateMobile by rememberSaveable { mutableStateOf("") }
 
     var completeAddress by rememberSaveable { mutableStateOf("") }
@@ -167,6 +174,12 @@ fun PatientRegistrationScreen(
                     )
                 }
             )
+        },
+        bottomBar = {
+            BrandBottomWaveOverlay(
+                waveHeight = 24.dp,
+                includeSystemNavInset = true
+            )
         }
     ) { padding ->
         Column(
@@ -174,8 +187,7 @@ fun PatientRegistrationScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .navigationBarsPadding(),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (!isAddingFamilyMember && onSwitchToNurse != null) {

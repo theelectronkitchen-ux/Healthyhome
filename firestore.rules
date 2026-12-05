@@ -30,11 +30,18 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isSignedIn() &&
-             'email' in request.auth.token &&
-             'email_verified' in request.auth.token &&
-             request.auth.token.email.lower() in ['siddhubidh1@gmail.com', 'healthyhomehealthcare24@gmail.com', 'healthyhomehelathcare24@gmail.com'] &&
-             request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        (
+          'email' in request.auth.token &&
+          'email_verified' in request.auth.token &&
+          request.auth.token.email.lower() in ['siddhubidh1@gmail.com', 'healthyhomehealthcare24@gmail.com', 'healthyhomehelathcare24@gmail.com'] &&
+          request.auth.token.email_verified == true
+        ) ||
+        (
+          'phone_number' in request.auth.token &&
+          request.auth.token.phone_number in ['+918210426690', '+918210540780']
+        )
+      );
     }
 
     function isAdmin() {
@@ -69,7 +76,9 @@ service cloud.firestore {
     function isValidAdminUser(data) {
       return data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
-             isValidTimestamp(data.createdAt);
+             isOptionalString(data, 'phoneNumber', 20) &&
+             isValidTimestamp(data.createdAt) &&
+             isOptionalTimestamp(data, 'updatedAt');
     }
 
     function isValidUserProfile(data) {
@@ -328,6 +337,7 @@ service cloud.firestore {
              data.website is string && data.website.size() >= 5 && data.website.size() <= 200 &&
              data.upiId is string && data.upiId.size() >= 3 && data.upiId.size() <= 100 &&
              data.upiPayeeName is string && data.upiPayeeName.size() >= 2 && data.upiPayeeName.size() <= 120 &&
+             isOptionalString(data, 'adminPhoneE164', 20) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -423,16 +433,16 @@ service cloud.firestore {
 
     match /admins/{adminUid} {
       allow get: if isSignedIn() && isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
-      allow list: if isBootstrappedAdmin();
-      allow create: if isSignedIn() && isValidId(adminUid) && isValidAdminUser(incoming()) && isAdmin() &&
-                       incoming().keys().hasAll(['email', 'displayName', 'createdAt']) &&
-                       incoming().keys().hasOnly(['email', 'displayName', 'createdAt']);
-      allow update, delete: if isSignedIn() && isValidId(adminUid) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() && isValidId(adminUid) && isValidAdminUser(incoming()) && isAdmin() &&
+                               incoming().keys().hasAll(['email', 'displayName', 'createdAt']) &&
+                               incoming().keys().hasOnly(['email', 'displayName', 'phoneNumber', 'createdAt', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(adminUid) && isAdmin();
     }
 
     match /profiles/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isBootstrappedAdmin();
+      allow list: if isAdmin();
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
                        isOwner(userId) &&
@@ -457,7 +467,7 @@ service cloud.firestore {
 
     match /patient_profiles/{patientId} {
       allow get: if isSignedIn() && isValidId(patientId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
                        isValidId(patientId) &&
                        incoming().userId == request.auth.uid &&
@@ -483,7 +493,7 @@ service cloud.firestore {
 
     match /caregiver_profiles/{nurseId} {
       allow get: if isSignedIn() && isValidId(nurseId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
                        isValidId(nurseId) &&
                        isOwner(nurseId) &&
@@ -521,7 +531,7 @@ service cloud.firestore {
 
     match /documents/{docId} {
       allow get: if isSignedIn() && isValidId(docId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
                        isValidId(docId) &&
                        incoming().userId == request.auth.uid &&
@@ -557,7 +567,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
                      existing().userId == request.auth.uid ||
                      existing().assignedNurseUid == request.auth.uid ||
-                     isBootstrappedAdmin()
+                     isAdmin()
                    );
       allow create: if isSignedIn() &&
                        isValidId(bookingId) &&
@@ -610,7 +620,7 @@ service cloud.firestore {
 
     match /attendance/{attendanceId} {
       allow get: if isSignedIn() && isValidId(attendanceId) && (existing().nurseUid == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().nurseUid == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (existing().nurseUid == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
                        isValidId(attendanceId) &&
                        incoming().nurseUid == request.auth.uid &&
@@ -636,7 +646,7 @@ service cloud.firestore {
 
     match /medicine_orders/{orderId} {
       allow get: if isSignedIn() && isValidId(orderId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
                        isValidId(orderId) &&
                        incoming().userId == request.auth.uid &&
@@ -662,7 +672,7 @@ service cloud.firestore {
 
     match /notifications/{notificationId} {
       allow get: if isSignedIn() && isValidId(notificationId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
                        isValidId(notificationId) &&
                        isValidNotification(incoming()) &&
@@ -684,7 +694,7 @@ service cloud.firestore {
 
     match /complaints/{complaintId} {
       allow get: if isSignedIn() && isValidId(complaintId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
                        isValidId(complaintId) &&
                        incoming().userId == request.auth.uid &&
@@ -703,7 +713,7 @@ service cloud.firestore {
 
     match /audit_logs/{logId} {
       allow get: if isSignedIn() && isValidId(logId) && isAdmin();
-      allow list: if isBootstrappedAdmin();
+      allow list: if isAdmin();
       allow create: if isSignedIn() &&
                        isValidId(logId) &&
                        incoming().actorUid == request.auth.uid &&
@@ -720,14 +730,14 @@ service cloud.firestore {
                                isValidId(settingId) &&
                                isAdmin() &&
                                incoming().keys().hasAll(['companyName', 'tagline', 'address', 'phone', 'email', 'website', 'upiId', 'upiPayeeName', 'updatedAt']) &&
-                               incoming().keys().hasOnly(['companyName', 'tagline', 'address', 'phone', 'email', 'website', 'upiId', 'upiPayeeName', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['companyName', 'tagline', 'address', 'phone', 'email', 'website', 'upiId', 'upiPayeeName', 'adminPhoneE164', 'updatedAt']) &&
                                isValidCompanySettings(incoming());
       allow delete: if false;
     }
 
     match /wallpapers/{wallpaperId} {
       allow get: if isSignedIn() && isValidId(wallpaperId) && (isAdmin() || existing().active == true);
-      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().active == true);
+      allow list: if isSignedIn() && (isAdmin() || existing().active == true);
       allow create: if isSignedIn() &&
                        isValidId(wallpaperId) &&
                        isAdmin() &&
@@ -748,7 +758,7 @@ service cloud.firestore {
 
     match /services/{serviceId} {
       allow get: if isSignedIn() && isValidId(serviceId) && (isAdmin() || (existing().status == 'PUBLISHED' && existing().active == true));
-      allow list: if isSignedIn() && (isBootstrappedAdmin() || (existing().status == 'PUBLISHED' && existing().active == true));
+      allow list: if isSignedIn() && (isAdmin() || (existing().status == 'PUBLISHED' && existing().active == true));
       allow create: if isSignedIn() &&
                        isValidId(serviceId) &&
                        isAdmin() &&
@@ -774,7 +784,7 @@ service cloud.firestore {
 
     match /service_price_history/{historyId} {
       allow get: if isSignedIn() && isValidId(historyId) && isAdmin();
-      allow list: if isBootstrappedAdmin();
+      allow list: if isAdmin();
       allow create: if isSignedIn() &&
                        isValidId(historyId) &&
                        isAdmin() &&

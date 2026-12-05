@@ -19,6 +19,12 @@ object CompanyDefaults {
     const val DEFAULT_UPI_ID = "8210540780@ybl"
     const val DEFAULT_UPI_PAYEE = "Healthy Home Healthcare"
     const val BOOTSTRAPPED_ADMIN_EMAIL = "siddhubidh1@gmail.com"
+    const val INITIAL_TESTING_ADMIN_PHONE_E164 = "+918210426690"
+    const val OFFICIAL_ADMIN_PHONE_E164 = "+918210540780"
+    val BOOTSTRAPPED_ADMIN_PHONES = setOf(
+        INITIAL_TESTING_ADMIN_PHONE_E164,
+        OFFICIAL_ADMIN_PHONE_E164
+    )
     val BOOTSTRAPPED_ADMIN_EMAILS = setOf(
         "siddhubidh1@gmail.com",
         "healthyhomehealthcare24@gmail.com",
@@ -802,6 +808,7 @@ data class CompanySettings(
     val website: String = CompanyDefaults.WEBSITE,
     val upiId: String = CompanyDefaults.DEFAULT_UPI_ID,
     val upiPayeeName: String = CompanyDefaults.DEFAULT_UPI_PAYEE,
+    val adminPhoneE164: String = CompanyDefaults.INITIAL_TESTING_ADMIN_PHONE_E164,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 

@@ -74,6 +74,7 @@ import com.example.i18n.appStrings
 import com.example.ui.components.AppButtonShape
 import com.example.ui.components.AppCardShape
 import com.example.ui.components.AppLargeButtonShape
+import com.example.ui.components.BrandBottomWaveOverlay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -148,6 +149,12 @@ fun AdminWallpaperManagementScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.t("Back", "वापस"))
                     }
                 }
+            )
+        },
+        bottomBar = {
+            BrandBottomWaveOverlay(
+                waveHeight = 22.dp,
+                includeSystemNavInset = true
             )
         }
     ) { padding ->

@@ -60,7 +60,18 @@ class HealthcareRepository(
 
     private fun requireUid(): String =
         auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+            ?: throw IllegalStateException("User must be signed in before accessing Firestore.")
+
+    suspend fun checkAdminDocumentExists(uid: String): Boolean {
+        if (uid.isBlank()) return false
+        return try {
+            db.collection("admins").document(uid).get().await().exists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     private fun <T> Flow<T>.logFirestoreErrors(op: OperationType, path: String, expectedUid: String): Flow<T> =
         catch { error ->
@@ -72,6 +83,12 @@ class HealthcareRepository(
         }
 
     // --- USER PROFILE ---
+
+    fun observeAdminRecordExists(uid: String): Flow<Boolean> =
+        db.collection("admins").document(uid)
+            .snapshots()
+            .map { snap -> snap.exists() }
+            .catch { emit(false) }
 
     fun observeUserProfile(uid: String): Flow<UserProfile?> =
         db.collection("profiles").document(uid)
@@ -1687,6 +1704,9 @@ class HealthcareRepository(
         val path = "company_settings/main"
         return try {
             requireUid()
+            val normalizedAdminPhone = settings.adminPhoneE164.trim()
+                .ifBlank { CompanyDefaults.INITIAL_TESTING_ADMIN_PHONE_E164 }
+                .take(20)
             db.collection("company_settings").document("main").set(
                 mapOf(
                     "companyName" to settings.companyName.trim().ifBlank { CompanyDefaults.NAME }.take(120),
@@ -1697,6 +1717,7 @@ class HealthcareRepository(
                     "website" to settings.website.trim().ifBlank { CompanyDefaults.WEBSITE }.take(200),
                     "upiId" to settings.upiId.trim().ifBlank { CompanyDefaults.DEFAULT_UPI_ID }.take(100),
                     "upiPayeeName" to settings.upiPayeeName.trim().ifBlank { CompanyDefaults.DEFAULT_UPI_PAYEE }.take(120),
+                    "adminPhoneE164" to normalizedAdminPhone,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1708,6 +1729,67 @@ class HealthcareRepository(
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Records an OTP-verified Admin phone number on `/admins/{uid}` and `/company_settings/main`.
+     * Must only be invoked by an already-authorized Admin after Firebase Phone OTP verification succeeds.
+     */
+    suspend fun adminRecordLinkedPhone(e164Phone: String): Result<Unit> {
+        val path = "admins"
+        return try {
+            val user = auth.currentUser ?: error("Not signed in")
+            val uid = user.uid
+            val adminRef = db.collection("admins").document(uid)
+            val existingAdmin = adminRef.get().await()
+            val createdAtValue = existingAdmin.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()
+
+            adminRef.set(
+                mapOf(
+                    "email" to (user.email?.trim()?.takeIf { it.length >= 3 } ?: CompanyDefaults.EMAIL).take(160),
+                    "displayName" to (user.displayName?.trim()?.takeIf { it.isNotBlank() } ?: "Authorized Admin").take(120),
+                    "phoneNumber" to e164Phone.trim().take(20),
+                    "createdAt" to createdAtValue,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val settingsSnap = db.collection("company_settings").document("main").get().await()
+            val currentSettings = if (settingsSnap.exists()) {
+                settingsSnap.toObject(CompanySettings::class.java, estimate) ?: CompanySettings()
+            } else {
+                CompanySettings()
+            }
+            adminUpdateCompanySettings(currentSettings.copy(adminPhoneE164 = e164Phone.trim()))
+            writeAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_PHONE_LINKED",
+                targetCollection = "admins",
+                targetId = uid,
+                summary = "Authorized Admin linked/updated verified OTP phone ending in ${e164Phone.takeLast(4)}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun logInvoiceExport(
+        actorRole: String,
+        bookingId: String,
+        bookingCode: String,
+        actionType: String
+    ) {
+        writeAuditLog(
+            actorRole = actorRole,
+            action = actionType,
+            targetCollection = "bookings",
+            targetId = bookingId.ifBlank { bookingCode },
+            summary = "Invoice PDF $actionType for booking $bookingCode"
+        )
     }
 
     fun observeAuditLogs(adminUid: String): Flow<List<AuditLog>> =
@@ -1994,7 +2076,9 @@ class HealthcareRepository(
         val path = "services/$docId"
         return try {
             val uid = requireUid()
-            val adminEmail = (auth.currentUser?.email ?: "admin").take(160)
+            val adminEmail = (auth.currentUser?.email?.takeIf { it.isNotBlank() }
+                ?: auth.currentUser?.phoneNumber?.takeIf { it.isNotBlank() }
+                ?: "admin").take(160)
 
             val resolvedImageUrl = uploadedImage?.imageUrl ?: draft.imageUrl.trim()
             val resolvedStoragePath = uploadedImage?.storagePath ?: draft.imageStoragePath.trim()

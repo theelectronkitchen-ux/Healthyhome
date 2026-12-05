@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -83,12 +84,14 @@ import com.example.data.model.UserDocument
 import com.example.data.model.effectiveAccountStatus
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
+import com.example.ui.components.AdminPhoneSecurityCard
 import com.example.ui.components.AppButtonShape
 import com.example.ui.components.AppCardShape
 import com.example.ui.components.AppFieldShape
 import com.example.ui.components.AppearanceSettingsCard
 import com.example.ui.components.Base64ImagePreviewDialog
 import com.example.ui.components.BookingInvoiceDialog
+import com.example.ui.components.BrandBottomWaveOverlay
 import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.DropdownField
@@ -269,37 +272,48 @@ fun AdminDashboardScreen(
             )
         },
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.AdminPanelSettings, contentDescription = "Overview") },
-                    label = { Text(s.t("Overview", "सारांश"), maxLines = 1) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.CalendarMonth, contentDescription = "Bookings") },
-                    label = { Text(s.t("Bookings", "बुकिंग"), maxLines = 1) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.MedicalServices, contentDescription = "Nurses") },
-                    label = { Text(s.t("Nurses", "नर्स"), maxLines = 1) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.People, contentDescription = "Operations") },
-                    label = { Text(s.t("Patients", "मरीज"), maxLines = 1) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 4,
-                    onClick = { selectedTab = 4 },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
-                    label = { Text(s.t("Settings", "सेटिंग्स"), maxLines = 1) }
-                )
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    NavigationBar(
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        NavigationBarItem(
+                            selected = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            icon = { Icon(Icons.Default.AdminPanelSettings, contentDescription = "Overview") },
+                            label = { Text(s.t("Overview", "सारांश"), maxLines = 1) }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 1,
+                            onClick = { selectedTab = 1 },
+                            icon = { Icon(Icons.Default.CalendarMonth, contentDescription = "Bookings") },
+                            label = { Text(s.t("Bookings", "बुकिंग"), maxLines = 1) }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 2,
+                            onClick = { selectedTab = 2 },
+                            icon = { Icon(Icons.Default.MedicalServices, contentDescription = "Nurses") },
+                            label = { Text(s.t("Nurses", "नर्स"), maxLines = 1) }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 3,
+                            onClick = { selectedTab = 3 },
+                            icon = { Icon(Icons.Default.People, contentDescription = "Operations") },
+                            label = { Text(s.t("Patients", "मरीज"), maxLines = 1) }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 4,
+                            onClick = { selectedTab = 4 },
+                            icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
+                            label = { Text(s.t("Settings", "सेटिंग्स"), maxLines = 1) }
+                        )
+                    }
+                    BrandBottomWaveOverlay(
+                        waveHeight = 18.dp,
+                        includeSystemNavInset = true
+                    )
+                }
             }
         }
     ) { padding ->
@@ -1413,6 +1427,15 @@ fun AdminDashboardScreen(
                             }
                         }
                         item {
+                            AdminPhoneSecurityCard(
+                                configuredAdminPhoneE164 = companySettings.adminPhoneE164,
+                                isBusy = isBusy,
+                                onPhoneVerifiedAndLinked = { verifiedE164 ->
+                                    viewModel.adminCompleteVerifiedPhoneLink(verifiedE164)
+                                }
+                            )
+                        }
+                        item {
                             ElevatedCard(shape = AppCardShape, modifier = Modifier.fillMaxWidth()) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -1423,6 +1446,13 @@ fun AdminDashboardScreen(
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold
                                     )
+                                    CompanyDefaults.BOOTSTRAPPED_ADMIN_PHONES.sorted().forEach { adminPhone ->
+                                        Text(
+                                            "• $adminPhone (Mobile OTP)",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
                                     CompanyDefaults.BOOTSTRAPPED_ADMIN_EMAILS.sorted().forEach { adminEmail ->
                                         Text(
                                             "• $adminEmail",
@@ -1445,7 +1475,8 @@ fun AdminDashboardScreen(
                                             email = email,
                                             website = companySettings.website,
                                             upiId = upiId,
-                                            upiPayeeName = upiPayee
+                                            upiPayeeName = upiPayee,
+                                            adminPhoneE164 = companySettings.adminPhoneE164
                                         )
                                     )
                                 },

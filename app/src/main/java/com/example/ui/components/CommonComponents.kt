@@ -109,32 +109,50 @@ import kotlinx.coroutines.launch
 fun LanguageTogglePill(
     currentLanguage: AppLanguage,
     onToggle: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDarkBackground: Boolean = false
 ) {
+    val containerColor = if (onDarkBackground) {
+        Color(0xFF0E4A86).copy(alpha = 0.62f)
+    } else {
+        MaterialTheme.colorScheme.primaryContainer
+    }
+    val borderColor = if (onDarkBackground) {
+        Color(0xFF53AEFF).copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+    }
+    val contentColor = if (onDarkBackground) {
+        Color.White
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    }
+
     Surface(
         onClick = onToggle,
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
         modifier = modifier
             .minimumInteractiveComponentSize()
             .testTag("language_toggle_button")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.Language,
                 contentDescription = "Switch language",
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                tint = contentColor,
                 modifier = Modifier.size(16.dp)
             )
             Text(
                 text = if (currentLanguage == AppLanguage.EN) "हिन्दी" else "English",
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
+                fontWeight = FontWeight.Medium,
+                color = contentColor
             )
         }
     }

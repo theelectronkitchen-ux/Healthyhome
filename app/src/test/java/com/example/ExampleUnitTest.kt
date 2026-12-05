@@ -1,9 +1,11 @@
 package com.example
 
+import com.example.data.auth.PhoneOtpValidator
 import com.example.data.model.AppWallpaper
 import com.example.data.model.CaregiverProfile
 import com.example.data.model.CompanyDefaults
 import com.example.data.model.HealthcareCatalog
+import com.example.ui.screens.AccountRoleAccessGuard
 import com.example.data.model.PatientProfile
 import com.example.data.model.PendingProfilePhotoDraft
 import com.example.data.model.ProfileAccountStatus
@@ -495,5 +497,54 @@ class ExampleUnitTest {
         val d1 = PendingServiceImageDraft(byteArrayOf(1, 2, 3), "image/jpeg", "jpg", "a.jpg")
         val d2 = PendingServiceImageDraft(byteArrayOf(1, 2, 3), "image/jpeg", "jpg", "a.jpg")
         assertEquals(d1, d2)
+    }
+
+    @Test
+    fun phoneOtpValidatorAndAdminPhones_formatMaskAndValidateCorrectly() {
+        assertEquals("+918210426690", PhoneOtpValidator.toE164IndianPhone("8210426690"))
+        assertEquals("+918210540780", PhoneOtpValidator.toE164IndianPhone("+91 82105-40780"))
+        assertEquals(null, PhoneOtpValidator.toE164IndianPhone("1234567890"))
+        assertEquals(null, PhoneOtpValidator.toE164IndianPhone("98765"))
+
+        assertTrue(PhoneOtpValidator.isValidOtpCode("123456"))
+        assertFalse(PhoneOtpValidator.isValidOtpCode("12345"))
+        assertFalse(PhoneOtpValidator.isValidOtpCode(""))
+
+        assertEquals("+91 ••••• •6690", PhoneOtpValidator.maskE164Phone("+918210426690"))
+        assertTrue(CompanyDefaults.BOOTSTRAPPED_ADMIN_PHONES.contains("+918210426690"))
+        assertTrue(CompanyDefaults.BOOTSTRAPPED_ADMIN_PHONES.contains("+918210540780"))
+    }
+
+    @Test
+    fun accountRoleAccessGuard_enforcesStrictPatientAndNurseIsolation() {
+        // Brand-new OTP user without any profile can start either registration
+        assertEquals(
+            AccountRoleAccessGuard.RoleDecision.StartPatientRegistration,
+            AccountRoleAccessGuard.evaluateSelection("PATIENT", null, false, false, false)
+        )
+        assertEquals(
+            AccountRoleAccessGuard.RoleDecision.StartNurseRegistration,
+            AccountRoleAccessGuard.evaluateSelection("NURSE", null, false, false, false)
+        )
+
+        // Registered Patient can open Patient Portal, but is DENIED Nurse Portal
+        assertEquals(
+            AccountRoleAccessGuard.RoleDecision.OpenPatientPortal,
+            AccountRoleAccessGuard.evaluateSelection("PATIENT", "PATIENT", true, true, false)
+        )
+        assertTrue(
+            AccountRoleAccessGuard.evaluateSelection("NURSE", "PATIENT", true, true, false)
+                is AccountRoleAccessGuard.RoleDecision.Denied
+        )
+
+        // Registered Nurse can open Nurse Portal, but is DENIED Patient Portal
+        assertEquals(
+            AccountRoleAccessGuard.RoleDecision.OpenNursePortal,
+            AccountRoleAccessGuard.evaluateSelection("NURSE", "NURSE", true, false, true)
+        )
+        assertTrue(
+            AccountRoleAccessGuard.evaluateSelection("PATIENT", "NURSE", true, false, true)
+                is AccountRoleAccessGuard.RoleDecision.Denied
+        )
     }
 }

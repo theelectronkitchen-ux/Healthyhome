@@ -703,19 +703,23 @@ fun SuspendedAccountScreen(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
-                        MaterialTheme.colorScheme.background
+                        Color(0xFF071A38),
+                        Color(0xFF0A2754),
+                        Color(0xFF061630)
                     )
                 )
             )
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
     ) {
         Card(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(26.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
-            modifier = Modifier.fillMaxWidth().testTag("account_restricted_screen")
+            elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp, vertical = 24.dp)
+                .testTag("account_restricted_screen")
         ) {
             Column(
                 modifier = Modifier.padding(22.dp),
@@ -789,5 +793,11 @@ fun SuspendedAccountScreen(
                 }
             }
         }
+
+        BrandBottomWaveOverlay(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            waveHeight = 70.dp,
+            includeSystemNavInset = true
+        )
     }
 }

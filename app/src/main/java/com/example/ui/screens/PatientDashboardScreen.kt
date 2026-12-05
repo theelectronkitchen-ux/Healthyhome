@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -112,6 +113,7 @@ import com.example.ui.components.AppLargeButtonShape
 import com.example.ui.components.AppearanceSettingsCard
 import com.example.ui.components.BookingInvoiceDialog
 import com.example.ui.components.BookingWorkflowStepper
+import com.example.ui.components.BrandBottomWaveOverlay
 import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.CompanyContactCard
 import com.example.ui.components.ConfirmExitBackHandler
@@ -266,37 +268,48 @@ fun PatientDashboardScreen(
             )
         },
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Home, contentDescription = s.navHome) },
-                    label = { Text(s.navHome) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.LocalHospital, contentDescription = s.navBook) },
-                    label = { Text(s.navBook) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.CalendarMonth, contentDescription = s.navBookings) },
-                    label = { Text(s.navBookings) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = s.navPayments) },
-                    label = { Text(s.navPayments) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 4,
-                    onClick = { selectedTab = 4 },
-                    icon = { Icon(Icons.Default.Person, contentDescription = s.navProfile) },
-                    label = { Text(s.navProfile) }
-                )
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    NavigationBar(
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        NavigationBarItem(
+                            selected = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            icon = { Icon(Icons.Default.Home, contentDescription = s.navHome) },
+                            label = { Text(s.navHome) }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 1,
+                            onClick = { selectedTab = 1 },
+                            icon = { Icon(Icons.Default.LocalHospital, contentDescription = s.navBook) },
+                            label = { Text(s.navBook) }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 2,
+                            onClick = { selectedTab = 2 },
+                            icon = { Icon(Icons.Default.CalendarMonth, contentDescription = s.navBookings) },
+                            label = { Text(s.navBookings) }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 3,
+                            onClick = { selectedTab = 3 },
+                            icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = s.navPayments) },
+                            label = { Text(s.navPayments) }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 4,
+                            onClick = { selectedTab = 4 },
+                            icon = { Icon(Icons.Default.Person, contentDescription = s.navProfile) },
+                            label = { Text(s.navProfile) }
+                        )
+                    }
+                    BrandBottomWaveOverlay(
+                        waveHeight = 18.dp,
+                        includeSystemNavInset = true
+                    )
+                }
             }
         }
     ) { padding ->

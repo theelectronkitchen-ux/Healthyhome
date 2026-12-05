@@ -1186,4 +1186,37 @@ class HealthyHomeViewModel(
             }
         }
     }
+
+    fun adminCompleteVerifiedPhoneLink(
+        e164Phone: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!isAdminUser) {
+            _toastMessage.value = "Only an authorized Admin can configure the Admin phone number."
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.adminRecordLinkedPhone(e164Phone)
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Verified Admin OTP phone saved ($e164Phone)."
+                onSuccess()
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to save Admin phone record."
+            }
+        }
+    }
+
+    fun logInvoiceExport(booking: ServiceBooking, actionType: String) {
+        viewModelScope.launch {
+            val role = if (isAdminUser) "ADMIN" else "PATIENT"
+            repository.logInvoiceExport(
+                actorRole = role,
+                bookingId = booking.id,
+                bookingCode = booking.bookingCode,
+                actionType = actionType
+            )
+        }
+    }
 }

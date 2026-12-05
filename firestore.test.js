@@ -877,5 +877,91 @@ test("Dynamic booking creation enforces server-side pricing snapshot integrity a
   );
 });
 
+test("Phone OTP Admin access, Admin phone linking, and Phone-only Patient registration obey zero-trust rules", async () => {
+  const testPhoneAdminDb = testEnv.authenticatedContext("admin_phone_test_uid", {
+    phone_number: "+918210426690",
+  }).firestore();
+  const officialPhoneAdminDb = testEnv.authenticatedContext("admin_phone_official_uid", {
+    phone_number: "+918210540780",
+  }).firestore();
+  const rotatedAdminUid = "admin_rotated_phone_uid";
+  const rotatedAdminDb = testEnv.authenticatedContext(rotatedAdminUid, {
+    phone_number: "+919900112233",
+  }).firestore();
+  const phonePatientUid = "patient_otp_01";
+  const phonePatientDb = testEnv.authenticatedContext(phonePatientUid, {
+    phone_number: "+919876543210",
+  }).firestore();
+
+  const now = pastDate(5000);
+
+  // Testing Admin phone (+918210426690) can link phone on /admins/{uid} & update company_settings with adminPhoneE164
+  await assertSucceeds(
+    testPhoneAdminDb.collection("admins").doc("admin_phone_test_uid").set({
+      email: "healthyhomehealthcare24@gmail.com",
+      displayName: "Authorized Admin",
+      phoneNumber: "+918210426690",
+      createdAt: now,
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertSucceeds(
+    testPhoneAdminDb.collection("company_settings").doc("main").set({
+      companyName: "Healthy Home Healthcare",
+      tagline: "Your Health Comes First!",
+      address: "Raj Complex, Kanke Road, Ranchi, Jharkhand, India",
+      phone: "+91 8210540780",
+      email: "healthyhomehealthcare24@gmail.com",
+      website: "https://healthyhomehealthc.wixsite.com/website",
+      upiId: "8210540780@ybl",
+      upiPayeeName: "Healthy Home Healthcare",
+      adminPhoneE164: "+918210426690",
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(testPhoneAdminDb.collection("audit_logs").get());
+  await assertSucceeds(officialPhoneAdminDb.collection("audit_logs").get());
+
+  // Provision an Admin record for rotatedAdminUid; verify rotated Admin can list admin collections
+  await assertSucceeds(
+    officialPhoneAdminDb.collection("admins").doc(rotatedAdminUid).set({
+      email: "healthyhomehealthcare24@gmail.com",
+      displayName: "Rotated Phone Admin",
+      phoneNumber: "+919900112233",
+      createdAt: now,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(rotatedAdminDb.collection("audit_logs").get());
+  await assertSucceeds(rotatedAdminDb.collection("services").get());
+
+  // Phone-only Patient (empty email) can register own UserProfile but CANNOT escalate to Admin or read audit logs
+  await assertSucceeds(
+    phonePatientDb.collection("profiles").doc(phonePatientUid).set({
+      userId: phonePatientUid,
+      role: "PATIENT",
+      displayName: "Sita Devi",
+      email: "",
+      phone: "9876543210",
+      preferredLanguage: "hi",
+      publicCode: "HHH-PT-880001",
+      registrationComplete: true,
+      accountStatus: "ACTIVE",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(phonePatientDb.collection("audit_logs").get());
+  await assertFails(
+    phonePatientDb.collection("admins").doc(phonePatientUid).set({
+      email: "attacker@example.com",
+      displayName: "Attacker",
+      phoneNumber: "+919876543210",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
 
 

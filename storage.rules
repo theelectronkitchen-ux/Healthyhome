@@ -11,11 +11,18 @@ service firebase.storage {
     }
 
     function isAdmin() {
-      return isSignedIn() &&
-             'email' in request.auth.token &&
-             'email_verified' in request.auth.token &&
-             request.auth.token.email.lower() in ['siddhubidh1@gmail.com', 'healthyhomehealthcare24@gmail.com', 'healthyhomehelathcare24@gmail.com'] &&
-             request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        (
+          'email' in request.auth.token &&
+          'email_verified' in request.auth.token &&
+          request.auth.token.email.lower() in ['siddhubidh1@gmail.com', 'healthyhomehealthcare24@gmail.com', 'healthyhomehelathcare24@gmail.com'] &&
+          request.auth.token.email_verified == true
+        ) ||
+        (
+          'phone_number' in request.auth.token &&
+          request.auth.token.phone_number in ['+918210426690', '+918210540780']
+        )
+      );
     }
 
     function isValidDocumentUpload() {

@@ -5,19 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -52,10 +46,12 @@ import com.example.data.repository.HealthcareRepository
 import com.example.i18n.AppLanguage
 import com.example.i18n.BilingualStrings
 import com.example.i18n.LocalAppStrings
-import com.example.ui.components.BrandLogoBadge
+import com.example.ui.components.BrandSplashLoadingScreen
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.SuspendedAccountScreen
 import com.example.ui.components.screenTransitionSpec
+import androidx.compose.runtime.produceState
+import com.example.ui.screens.AccountTypeSelectionScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthRoleScreen
 import com.example.ui.screens.NurseDashboardScreen
@@ -72,6 +68,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,6 +83,7 @@ class MainActivity : ComponentActivity() {
 private enum class AppWorkspaceRoute {
     ADMIN_DASHBOARD,
     ACCOUNT_RESTRICTED,
+    ACCOUNT_TYPE_SELECTION,
     LOADING,
     ERROR_PATIENT_REG,
     ADD_FAMILY_PATIENT,
@@ -112,6 +110,7 @@ fun HealthyHomeAppRoot() {
         if (firebaseReady) Firebase.auth.currentUser else null
     }
     val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = initialUser)
+    var requireAccountTypeStepAfterOtp by rememberSaveable { mutableStateOf(false) }
 
     val toggleLanguage: () -> Unit = {
         val next = if (language == AppLanguage.EN) AppLanguage.HI else AppLanguage.EN
@@ -142,19 +141,52 @@ fun HealthyHomeAppRoot() {
                         selectedRole = selectedRoleIntent,
                         onSelectRole = { role -> scope.launch { prefs.setPendingRole(role) } },
                         onToggleLanguage = toggleLanguage,
-                        onAuthSuccess = {}
+                        onAuthSuccess = { requireAccountTypeStepAfterOtp = false },
+                        onOtpAuthSuccess = { requireAccountTypeStepAfterOtp = true }
                     )
                 } else {
-                    // Strictly keyed by UID so account switches tear down listeners cleanly
-                    key(activeUid) {
-                        AuthenticatedSessionHost(
-                            uid = activeUid,
-                            isAdminUser = user.isBootstrappedAdmin(),
-                            initialRoleIntent = selectedRoleIntent,
-                            currentLanguage = language,
-                            onToggleLanguage = toggleLanguage,
-                            onUpdateRoleIntent = { role -> scope.launch { prefs.setPendingRole(role) } }
-                        )
+                    val isBootstrappedAdmin = user.isBootstrappedAdmin()
+                    // Resolve dynamic /admins/{uid} record so Admin accounts with rotated phone numbers
+                    // bypass Account Type Selection and route straight to Admin Dashboard.
+                    val adminResolution by produceState<Boolean?>(
+                        initialValue = if (isBootstrappedAdmin) true else null,
+                        key1 = activeUid,
+                        key2 = isBootstrappedAdmin
+                    ) {
+                        if (isBootstrappedAdmin) {
+                            value = true
+                        } else {
+                            value = runCatching {
+                                val databaseId = context.getString(R.string.firestore_database_id)
+                                FirebaseFirestore.getInstance(databaseId)
+                                    .collection("admins")
+                                    .document(activeUid)
+                                    .get()
+                                    .await()
+                                    .exists()
+                            }.getOrDefault(false)
+                        }
+                    }
+
+                    val resolvedIsAdmin = adminResolution
+                    if (resolvedIsAdmin == null) {
+                        ConfirmExitBackHandler()
+                        BrandSplashLoadingScreen()
+                    } else {
+                        // Strictly keyed by UID & admin privilege so account switches tear down listeners cleanly
+                        key(activeUid, resolvedIsAdmin) {
+                            AuthenticatedSessionHost(
+                                uid = activeUid,
+                                isAdminUser = resolvedIsAdmin,
+                                verifiedPhoneE164 = user.phoneNumber.orEmpty(),
+                                requireAccountTypeStep = requireAccountTypeStepAfterOtp && !resolvedIsAdmin,
+                                onConsumeAccountTypeStep = { requireAccountTypeStepAfterOtp = false },
+                                initialRoleIntent = selectedRoleIntent,
+                                currentLanguage = language,
+                                onToggleLanguage = toggleLanguage,
+                                onUpdateRoleIntent = { role -> scope.launch { prefs.setPendingRole(role) } }
+                            )
+                        }
                     }
                 }
             }
@@ -166,6 +198,9 @@ fun HealthyHomeAppRoot() {
 private fun AuthenticatedSessionHost(
     uid: String,
     isAdminUser: Boolean,
+    verifiedPhoneE164: String,
+    requireAccountTypeStep: Boolean,
+    onConsumeAccountTypeStep: () -> Unit,
     initialRoleIntent: String,
     currentLanguage: AppLanguage,
     onToggleLanguage: () -> Unit,
@@ -217,8 +252,10 @@ private fun AuthenticatedSessionHost(
     // Regular users are strictly locked to their own registered role.
     var adminWorkspaceOverride by rememberSaveable { mutableStateOf(if (isAdminUser) "ADMIN" else "AUTO") }
     var addingFamilyPatient by rememberSaveable { mutableStateOf(false) }
+    var hasPickedAccountType by rememberSaveable(uid) { mutableStateOf(false) }
 
     val handleSignOut: () -> Unit = {
+        onConsumeAccountTypeStep()
         signOutUser(credentialManager, scope)
     }
 
@@ -245,7 +282,18 @@ private fun AuthenticatedSessionHost(
         }
     }
 
-    val route = remember(isAdminUser, adminWorkspaceOverride, profileState, addingFamilyPatient, caregiverProfile, patientProfiles, initialRoleIntent, restrictedStatusInfo) {
+    val route = remember(
+        isAdminUser,
+        adminWorkspaceOverride,
+        profileState,
+        addingFamilyPatient,
+        caregiverProfile,
+        patientProfiles,
+        initialRoleIntent,
+        restrictedStatusInfo,
+        hasPickedAccountType,
+        requireAccountTypeStep
+    ) {
         if (isAdminUser && adminWorkspaceOverride == "ADMIN") {
             AppWorkspaceRoute.ADMIN_DASHBOARD
         } else if (restrictedStatusInfo != null) {
@@ -256,13 +304,22 @@ private fun AuthenticatedSessionHost(
                 is UiState.Error -> AppWorkspaceRoute.ERROR_PATIENT_REG
                 is UiState.Success -> {
                     val profile = state.data
+                    val hasAnyRegistration = (profile?.registrationComplete == true) ||
+                        patientProfiles.isNotEmpty() ||
+                        caregiverProfile != null
+                    val needsAccountTypeStep = !isAdminUser &&
+                        !hasPickedAccountType &&
+                        (requireAccountTypeStep || !hasAnyRegistration)
                     val effectiveRole = when {
                         isAdminUser && adminWorkspaceOverride == "PATIENT" -> "PATIENT"
                         isAdminUser && adminWorkspaceOverride == "NURSE" -> "NURSE"
                         profile != null && profile.registrationComplete -> profile.role
+                        caregiverProfile != null && patientProfiles.isEmpty() -> "NURSE"
+                        patientProfiles.isNotEmpty() && caregiverProfile == null -> "PATIENT"
                         else -> initialRoleIntent
                     }
                     when {
+                        needsAccountTypeStep -> AppWorkspaceRoute.ACCOUNT_TYPE_SELECTION
                         addingFamilyPatient -> AppWorkspaceRoute.ADD_FAMILY_PATIENT
                         effectiveRole == "NURSE" && caregiverProfile == null -> AppWorkspaceRoute.NURSE_REGISTRATION
                         effectiveRole == "NURSE" -> AppWorkspaceRoute.NURSE_DASHBOARD
@@ -275,9 +332,15 @@ private fun AuthenticatedSessionHost(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) }
-    ) { outerPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(bottom = outerPadding.calculateBottomPadding())) {
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding()
+            )
+        }
+    ) { _ ->
+        Box(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = route,
                 transitionSpec = { screenTransitionSpec() },
@@ -306,27 +369,33 @@ private fun AuthenticatedSessionHost(
                         )
                     }
 
+                    AppWorkspaceRoute.ACCOUNT_TYPE_SELECTION -> {
+                        AccountTypeSelectionScreen(
+                            verifiedPhoneE164 = verifiedPhoneE164,
+                            existingProfileRole = currentProfile?.role,
+                            registrationComplete = currentProfile?.registrationComplete == true,
+                            hasPatientProfile = patientProfiles.isNotEmpty(),
+                            hasCaregiverProfile = caregiverProfile != null,
+                            nurseVerificationStatus = caregiverProfile?.verificationStatus,
+                            currentLanguage = currentLanguage,
+                            onToggleLanguage = onToggleLanguage,
+                            onSelectPatient = {
+                                onUpdateRoleIntent("PATIENT")
+                                hasPickedAccountType = true
+                                onConsumeAccountTypeStep()
+                            },
+                            onSelectNurse = {
+                                onUpdateRoleIntent("NURSE")
+                                hasPickedAccountType = true
+                                onConsumeAccountTypeStep()
+                            },
+                            onSignOut = handleSignOut
+                        )
+                    }
+
                     AppWorkspaceRoute.LOADING -> {
                         ConfirmExitBackHandler()
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                BrandLogoBadge(size = 104.dp)
-                                Text(
-                                    text = "Healthy Home Healthcare",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
+                        BrandSplashLoadingScreen()
                     }
 
                     AppWorkspaceRoute.ERROR_PATIENT_REG -> {
@@ -372,7 +441,11 @@ private fun AuthenticatedSessionHost(
                             currentLanguage = currentLanguage,
                             onToggleLanguage = onToggleLanguage,
                             isBusy = isBusy,
-                            onBack = if (isAdminUser) ({ adminWorkspaceOverride = "ADMIN" }) else null,
+                            onBack = if (isAdminUser) {
+                                { adminWorkspaceOverride = "ADMIN" }
+                            } else {
+                                { hasPickedAccountType = false }
+                            },
                             onSwitchToPatient = if (currentProfile == null || !currentProfile.registrationComplete) {
                                 {
                                     onUpdateRoleIntent("PATIENT")
@@ -407,7 +480,11 @@ private fun AuthenticatedSessionHost(
                             onToggleLanguage = onToggleLanguage,
                             isBusy = isBusy,
                             isAddingFamilyMember = false,
-                            onBack = if (isAdminUser) ({ adminWorkspaceOverride = "ADMIN" }) else null,
+                            onBack = if (isAdminUser) {
+                                { adminWorkspaceOverride = "ADMIN" }
+                            } else {
+                                { hasPickedAccountType = false }
+                            },
                             onSwitchToNurse = if (currentProfile == null || !currentProfile.registrationComplete) {
                                 {
                                     onUpdateRoleIntent("NURSE")

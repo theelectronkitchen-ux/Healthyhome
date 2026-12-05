@@ -7,7 +7,9 @@
       "properties": {
         "email": { "type": "string" },
         "displayName": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "phoneNumber": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "displayName", "createdAt"]
     },
@@ -289,7 +291,7 @@
     },
     "CompanySettings": {
       "title": "CompanySettings",
-      "description": "Admin-managed company profile, contact info, and Phase 1 UPI payment details.",
+      "description": "Admin-managed company profile, contact info, Admin OTP phone config, and Phase 1 UPI payment details.",
       "type": "object",
       "properties": {
         "companyName": { "type": "string" },
@@ -300,6 +302,7 @@
         "website": { "type": "string" },
         "upiId": { "type": "string" },
         "upiPayeeName": { "type": "string" },
+        "adminPhoneE164": { "type": "string" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["companyName", "tagline", "address", "phone", "email", "website", "upiId", "upiPayeeName", "updatedAt"]

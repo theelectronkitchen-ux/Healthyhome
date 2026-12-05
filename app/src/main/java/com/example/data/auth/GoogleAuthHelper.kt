@@ -80,8 +80,14 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 
 fun FirebaseUser?.isBootstrappedAdmin(): Boolean {
     if (this == null) return false
-    val normalizedEmail = email?.trim()?.lowercase(java.util.Locale.US) ?: return false
-    return normalizedEmail in CompanyDefaults.BOOTSTRAPPED_ADMIN_EMAILS && isEmailVerified
+    val normalizedEmail = email?.trim()?.lowercase(java.util.Locale.US)
+    val hasVerifiedAdminEmail = !normalizedEmail.isNullOrBlank() &&
+        normalizedEmail in CompanyDefaults.BOOTSTRAPPED_ADMIN_EMAILS &&
+        isEmailVerified
+    val normalizedPhone = phoneNumber?.trim()
+    val hasAdminPhone = !normalizedPhone.isNullOrBlank() &&
+        normalizedPhone in CompanyDefaults.BOOTSTRAPPED_ADMIN_PHONES
+    return hasVerifiedAdminEmail || hasAdminPhone
 }
 
 private fun resolveDefaultWebClientId(context: Context): String? {

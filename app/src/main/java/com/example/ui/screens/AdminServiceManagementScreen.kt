@@ -72,6 +72,7 @@ import com.example.i18n.appStrings
 import com.example.ui.components.AppButtonShape
 import com.example.ui.components.AppCardShape
 import com.example.ui.components.AppFieldShape
+import com.example.ui.components.BrandBottomWaveOverlay
 import com.example.ui.components.ServiceImageBanner
 import com.example.ui.components.StatusBadge
 import com.example.ui.theme.HealthyHomeThemeTokens
@@ -184,6 +185,12 @@ fun AdminServiceManagementScreen(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.testTag("admin_add_service_fab")
+            )
+        },
+        bottomBar = {
+            BrandBottomWaveOverlay(
+                waveHeight = 22.dp,
+                includeSystemNavInset = true
             )
         }
     ) { padding ->
