@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import com.example.data.model.PendingServiceImageDraft
 import com.example.data.model.ServiceImageConstraints
@@ -87,38 +88,13 @@ object ServiceImageStorageHelper {
                     IllegalArgumentException("Selected file is not a valid image.")
                 )
 
+            val targetMaxW = ServiceImageConstraints.MAX_WIDTH_PX.coerceAtMost(1080)
+            val targetMaxH = ServiceImageConstraints.MAX_HEIGHT_PX.coerceAtMost(810)
             val rotated = applyExifOrientation(context, uri, decoded)
-            val resized = resizePreservingAspectRatio(
-                rotated,
-                ServiceImageConstraints.MAX_WIDTH_PX,
-                ServiceImageConstraints.MAX_HEIGHT_PX
-            )
-
-            val isPng = rawMime == "image/png" || originalName.endsWith(".png", ignoreCase = true)
-            val isWebp = rawMime == "image/webp" || originalName.endsWith(".webp", ignoreCase = true)
+            val resized = resizePreservingAspectRatio(rotated, targetMaxW, targetMaxH)
 
             val outStream = ByteArrayOutputStream()
-            val (finalMime, finalExt) = when {
-                isPng -> {
-                    resized.compress(Bitmap.CompressFormat.PNG, 95, outStream)
-                    if (outStream.size().toLong() > ServiceImageConstraints.MAX_UPLOAD_BYTES) {
-                        outStream.reset()
-                        resized.compress(Bitmap.CompressFormat.JPEG, 86, outStream)
-                        "image/jpeg" to "jpg"
-                    } else {
-                        "image/png" to "png"
-                    }
-                }
-                isWebp -> {
-                    @Suppress("DEPRECATION")
-                    resized.compress(Bitmap.CompressFormat.WEBP, 85, outStream)
-                    "image/webp" to "webp"
-                }
-                else -> {
-                    resized.compress(Bitmap.CompressFormat.JPEG, 86, outStream)
-                    "image/jpeg" to "jpg"
-                }
-            }
+            val (finalMime, finalExt) = encodeOptimizedServiceBitmap(resized, outStream)
 
             val compressedBytes = outStream.toByteArray()
             if (resized !== rotated) resized.recycle()
@@ -163,6 +139,7 @@ object ServiceImageStorageHelper {
             val storageRef = resolveStorage().reference.child(storagePath)
             val metadata = StorageMetadata.Builder()
                 .setContentType(draft.mimeType)
+                .setCacheControl("public, max-age=31536000, immutable")
                 .build()
 
             onProgress(0.08f)
@@ -256,5 +233,32 @@ object ServiceImageStorageHelper {
         val targetW = (w * scale).toInt().coerceAtLeast(1)
         val targetH = (h * scale).toInt().coerceAtLeast(1)
         return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+    }
+
+    /**
+     * Compresses service images to WebP (50-70% smaller than PNG/JPEG with high visual clarity),
+     * falling back to JPEG if WebP encoding fails on a device.
+     */
+    private fun encodeOptimizedServiceBitmap(
+        bitmap: Bitmap,
+        outStream: ByteArrayOutputStream
+    ): Pair<String, String> {
+        val webpFormat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+        val webpOk = runCatching {
+            bitmap.compress(webpFormat, 80, outStream) && outStream.size() > 0
+        }.getOrDefault(false)
+
+        if (webpOk && outStream.size().toLong() <= ServiceImageConstraints.MAX_UPLOAD_BYTES) {
+            return "image/webp" to "webp"
+        }
+
+        outStream.reset()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 82, outStream)
+        return "image/jpeg" to "jpg"
     }
 }

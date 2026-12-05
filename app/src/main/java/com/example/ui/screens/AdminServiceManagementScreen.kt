@@ -50,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +76,7 @@ import com.example.ui.components.AppCardShape
 import com.example.ui.components.AppFieldShape
 import com.example.ui.components.BrandBottomWaveOverlay
 import com.example.ui.components.ServiceImageBanner
+import com.example.ui.components.ServiceImagePrefetcher
 import com.example.ui.components.StatusBadge
 import com.example.ui.theme.HealthyHomeThemeTokens
 
@@ -110,7 +113,15 @@ fun AdminServiceManagementScreen(
 ) {
     val s = appStrings()
     val ext = HealthyHomeThemeTokens.colors
+    val context = LocalContext.current
     BackHandler(onBack = onBack)
+
+    LaunchedEffect(services) {
+        ServiceImagePrefetcher.prefetchThumbnails(
+            context = context,
+            imageUrls = services.map { it.imageUrl }
+        )
+    }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var statusFilter by rememberSaveable { mutableStateOf("ALL") }

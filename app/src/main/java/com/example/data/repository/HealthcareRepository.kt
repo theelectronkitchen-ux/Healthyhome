@@ -1221,15 +1221,59 @@ class HealthcareRepository(
         return try {
             val uid = requireUid()
             val method = if (paymentMethod == "UPI") "UPI" else "CASH"
-            val updates = mapOf<String, Any>(
-                "paymentMethod" to method,
-                "paymentStatus" to "PENDING_VERIFICATION", // NEVER marked PAID by patient
-                "upiReference" to upiReference.trim().take(100),
-                "paymentScreenshotBase64" to screenshotBase64.take(180_000),
-                "paymentNotes" to notes.trim().take(400),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            db.collection("bookings").document(bookingId).update(updates).await()
+            val cleanRef = upiReference.trim().take(100)
+            val cleanScreenshot = screenshotBase64.take(180_000)
+            val cleanNotes = notes.trim().take(400)
+
+            if (method == "UPI") {
+                val alnumLen = cleanRef.count { it.isLetterOrDigit() }
+                if (alnumLen < 6) {
+                    return Result.failure(
+                        IllegalArgumentException("Please enter a valid UPI UTR / transaction reference (at least 6 characters).")
+                    )
+                }
+            }
+
+            val bookingDocRef = db.collection("bookings").document(bookingId)
+            db.runTransaction { txn ->
+                val snap = txn.get(bookingDocRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Booking record not found.")
+                }
+                val ownerUid = snap.getString("patientUserId").orEmpty()
+                if (ownerUid != uid) {
+                    throw IllegalStateException("You are not authorized to submit payment for this booking.")
+                }
+                val bookingStatus = snap.getString("status").orEmpty()
+                if (bookingStatus in setOf("CANCELLED", "REJECTED")) {
+                    throw IllegalStateException("Payment cannot be submitted for a $bookingStatus booking.")
+                }
+                val existingPaymentStatus = snap.getString("paymentStatus").orEmpty()
+                if (existingPaymentStatus == "PAID") {
+                    throw IllegalStateException("This booking is already verified as PAID. Duplicate payment submission blocked.")
+                }
+                val existingUtr = snap.getString("upiReference").orEmpty().trim()
+                if (
+                    existingPaymentStatus == "PENDING_VERIFICATION" &&
+                    method == "UPI" &&
+                    existingUtr.equals(cleanRef, ignoreCase = true) &&
+                    cleanScreenshot.isBlank()
+                ) {
+                    throw IllegalStateException("This UPI UTR ($cleanRef) is already submitted and awaiting Admin verification.")
+                }
+
+                // NEVER mark PAID from client side — always require trusted server/Admin verification
+                val updates = mapOf<String, Any>(
+                    "paymentMethod" to method,
+                    "paymentStatus" to "PENDING_VERIFICATION",
+                    "upiReference" to cleanRef,
+                    "paymentScreenshotBase64" to cleanScreenshot,
+                    "paymentNotes" to cleanNotes,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                txn.update(bookingDocRef, updates)
+            }.await()
+
             sendNotification(
                 targetUserId = uid,
                 titleEn = "Payment Submitted for Verification",
@@ -1707,6 +1751,8 @@ class HealthcareRepository(
             val normalizedAdminPhone = settings.adminPhoneE164.trim()
                 .ifBlank { CompanyDefaults.INITIAL_TESTING_ADMIN_PHONE_E164 }
                 .take(20)
+            val qrUrl = settings.upiQrImageUrl.trim().take(1000)
+            val qrStoragePath = settings.upiQrStoragePath.trim().take(300)
             db.collection("company_settings").document("main").set(
                 mapOf(
                     "companyName" to settings.companyName.trim().ifBlank { CompanyDefaults.NAME }.take(120),
@@ -1718,10 +1764,12 @@ class HealthcareRepository(
                     "upiId" to settings.upiId.trim().ifBlank { CompanyDefaults.DEFAULT_UPI_ID }.take(100),
                     "upiPayeeName" to settings.upiPayeeName.trim().ifBlank { CompanyDefaults.DEFAULT_UPI_PAYEE }.take(120),
                     "adminPhoneE164" to normalizedAdminPhone,
+                    "upiQrImageUrl" to qrUrl,
+                    "upiQrStoragePath" to qrStoragePath,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            writeAuditLog("ADMIN", "SETTINGS_UPDATED", "company_settings", "main", "Updated company contact & UPI ID ${settings.upiId}")
+            writeAuditLog("ADMIN", "SETTINGS_UPDATED", "company_settings", "main", "Updated company contact, UPI ID ${settings.upiId} & QR settings")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1729,6 +1777,19 @@ class HealthcareRepository(
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun adminUpdatePaymentQr(
+        currentSettings: CompanySettings,
+        newQrImageUrl: String,
+        newQrStoragePath: String
+    ): Result<Unit> {
+        return adminUpdateCompanySettings(
+            currentSettings.copy(
+                upiQrImageUrl = newQrImageUrl.trim(),
+                upiQrStoragePath = newQrStoragePath.trim()
+            )
+        )
     }
 
     /**

@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -70,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -105,6 +108,7 @@ import com.example.data.model.ServicePricingModel
 import com.example.data.model.effectiveAccountStatus
 import com.example.data.util.DeviceMediaHelper
 import com.example.data.util.InstalledUpiApp
+import com.example.data.util.UpiOutcomeStatus
 import com.example.data.util.UpiPaymentHelper
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
@@ -118,9 +122,12 @@ import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.CompanyContactCard
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.CustomerServiceCatalogCard
+import com.example.ui.components.ServiceImagePrefetcher
+import com.example.ui.components.ServiceImageQuality
 import com.example.ui.components.DatePickerDropdownField
 import com.example.ui.components.DirectUpiAppChooserPanel
 import com.example.ui.components.DirectUpiQuickPayCard
+import com.example.ui.components.OfficialPaymentQrCard
 import com.example.ui.components.DropdownField
 import com.example.ui.components.DropdownWithOtherField
 import com.example.ui.components.FullProfilePhotoDialog
@@ -347,7 +354,7 @@ fun PatientDashboardScreen(
                     isBusy = isBusy,
                     onAddFamilyPatient = onAddFamilyPatient,
                     onMessage = viewModel::showToast,
-                    onCreateDynamicBooking = { patient, serviceId, model, qty, coupon, addr, maps, date, shift, medReq, instr, payMethod ->
+                    onCreateDynamicBooking = { patient, serviceId, model, qty, coupon, addr, maps, date, shift, medReq, instr, payMethod, onError, onSubmitted ->
                         viewModel.createDynamicBooking(
                             patient = patient,
                             serviceId = serviceId,
@@ -360,10 +367,13 @@ fun PatientDashboardScreen(
                             preferredShift = shift,
                             medicalRequirements = medReq,
                             additionalInstructions = instr,
-                            paymentMethod = payMethod
-                        ) {
-                            selectedTab = 2
-                        }
+                            paymentMethod = payMethod,
+                            onError = onError,
+                            onSuccess = { code ->
+                                onSubmitted(code)
+                                selectedTab = 2
+                            }
+                        )
                     }
                 )
 
@@ -454,8 +464,9 @@ fun PatientDashboardScreen(
         )
     }
 
-    // Direct In-App UPI App Payment & Cash Proof Dialog (Admin Verified)
+    // Direct In-App UPI App Payment & Cash Proof Dialog (Admin Verified — NEVER auto-marked PAID client-side)
     paymentTargetBooking?.let { booking ->
+        val alreadyPaid = booking.paymentStatus == "PAID"
         var method by remember(booking.id) { mutableStateOf(booking.paymentMethod.ifBlank { "UPI" }) }
         var upiRef by remember(booking.id) { mutableStateOf(booking.upiReference) }
         var notes by remember(booking.id) { mutableStateOf("") }
@@ -463,42 +474,63 @@ fun PatientDashboardScreen(
         var screenshotName by remember(booking.id) { mutableStateOf("") }
         var lastUpiAppName by remember(booking.id) { mutableStateOf<String?>(null) }
         var upiResultBanner by remember(booking.id) { mutableStateOf<String?>(null) }
+        var upiOutcome by remember(booking.id) { mutableStateOf<UpiOutcomeStatus?>(null) }
+        var submittingProof by remember(booking.id) { mutableStateOf(false) }
 
         val upiPaymentLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.StartActivityForResult()
         ) { result ->
-            val parsed = UpiPaymentHelper.parseActivityResult(result.data)
+            val parsed = UpiPaymentHelper.parseActivityResult(result.resultCode, result.data)
             val appLabel = lastUpiAppName ?: "UPI App"
+            upiOutcome = parsed.outcomeStatus
             if (parsed.bestReference.isNotBlank()) {
                 upiRef = parsed.bestReference
             }
-            upiResultBanner = when (parsed.status) {
-                "SUCCESS" -> s.t(
-                    "Payment completed in $appLabel! UTR auto-filled below — tap Submit to notify Admin for verification.",
-                    "$appLabel में भुगतान पूरा हुआ! UTR नीचे भर दिया गया है — एडमिन सत्यापन के लिए जमा करें।"
+            upiResultBanner = when (parsed.outcomeStatus) {
+                UpiOutcomeStatus.SUCCESS -> s.t(
+                    "UPI app ($appLabel) reported SUCCESS${if (parsed.bestReference.isNotBlank()) " (Ref: ${parsed.bestReference})" else ""}. Payment is NOT yet marked Paid — tap Submit below so Admin can verify and confirm your receipt.",
+                    "$appLabel ने भुगतान सफल बताया${if (parsed.bestReference.isNotBlank()) " (Ref: ${parsed.bestReference})" else ""}। अभी यह 'Paid' नहीं हुआ है — एडमिन सत्यापन के लिए नीचे जमा करें।"
                 )
-                "SUBMITTED" -> s.t(
-                    "Payment submitted in $appLabel. Confirm UTR below and tap Submit for Admin verification.",
-                    "$appLabel में भुगतान सबमिट हो गया है। नीचे UTR जाँचें और जमा करें।"
+                UpiOutcomeStatus.PENDING -> s.t(
+                    "Payment is PENDING / SUBMITTED in $appLabel. Do not pay twice — check your UPI history first, then submit your UTR below for Admin verification.",
+                    "$appLabel में भुगतान लंबित (Pending) है। दोबारा भुगतान न करें — पहले UPI हिस्ट्री जाँचें और नीचे UTR जमा करें।"
                 )
-                "FAILURE" -> s.t(
-                    "Payment did not complete in $appLabel. Please retry or pick another UPI app.",
-                    "$appLabel में भुगतान पूरा नहीं हुआ। कृपया पुनः प्रयास करें या दूसरा UPI ऐप चुनें।"
+                UpiOutcomeStatus.FAILURE -> s.t(
+                    "Payment FAILED in $appLabel${if (parsed.responseCode.isNotBlank()) " (Code: ${parsed.responseCode})" else ""}. Some UPI apps restrict direct deep-link transfers to non-gateway VPAs — try another UPI app or tap 'Copy UPI ID' to pay directly and enter the UTR below.",
+                    "$appLabel में भुगतान विफल रहा। कुछ UPI ऐप सीधे लिंक भुगतान को सीमित करते हैं — दूसरा UPI ऐप आज़माएँ या 'UPI ID कॉपी' कर भुगतान करें और UTR दर्ज करें।"
                 )
-                else -> s.t(
-                    "Returned from $appLabel. If you paid, enter the 12-digit UTR / Ref number below and tap Submit.",
-                    "$appLabel से वापस आ गए। यदि भुगतान हो गया है, तो नीचे UTR / रेफरेंस नंबर दर्ज कर जमा करें।"
+                UpiOutcomeStatus.CANCELLED -> s.t(
+                    "Payment was cancelled in $appLabel. No money was submitted. You can retry anytime or switch to Cash.",
+                    "$appLabel में भुगतान रद्द किया गया। आप कभी भी पुनः प्रयास कर सकते हैं या नकद चुन सकते हैं।"
+                )
+                UpiOutcomeStatus.UNKNOWN -> s.t(
+                    "Returned from $appLabel without a clear payment status. Check your UPI app history before retrying. If debited, enter the 12-digit UTR below and tap Submit.",
+                    "$appLabel से स्पष्ट स्थिति प्राप्त नहीं हुई। दोबारा प्रयास करने से पहले UPI हिस्ट्री जाँचें। पैसे कटने पर 12 अंकों का UTR नीचे दर्ज करें।"
                 )
             }
         }
 
         fun launchDirectUpi(targetApp: InstalledUpiApp?) {
+            if (alreadyPaid) {
+                viewModel.showToast(s.t("This booking is already verified as PAID.", "यह बुकिंग पहले ही भुगतान की जा चुकी है।"))
+                return
+            }
+            if (booking.finalAmount <= 0L) {
+                viewModel.showToast(s.t("Invalid payable amount for this booking.", "इस बुकिंग की देय राशि मान्य नहीं है।"))
+                return
+            }
+            if (!UpiPaymentHelper.isValidUpiVpa(companySettings.upiId)) {
+                viewModel.showToast(s.t("Business UPI ID is not configured correctly.", "व्यवसाय UPI आईडी सही नहीं है।"))
+                return
+            }
+
+            val attemptRef = UpiPaymentHelper.generateAttemptTransactionRef(booking.bookingCode)
             val uri = UpiPaymentHelper.buildUpiPaymentUri(
                 upiId = companySettings.upiId,
                 payeeName = companySettings.upiPayeeName,
                 amountInr = booking.finalAmount,
                 transactionNote = "Healthy Home ${booking.bookingCode}",
-                transactionRef = booking.bookingCode
+                transactionRef = attemptRef
             )
             lastUpiAppName = targetApp?.appName ?: "UPI App"
             val intent = if (targetApp != null) {
@@ -541,121 +573,193 @@ fun PatientDashboardScreen(
         val currentPaymentLabel = paymentOptions.firstOrNull { it.first == method }?.second ?: paymentOptions.first().second
 
         AlertDialog(
-            onDismissRequest = { paymentTargetBooking = null },
+            onDismissRequest = { if (!submittingProof) paymentTargetBooking = null },
             title = { Text(s.t("Pay for ${booking.bookingCode}", "${booking.bookingCode} का भुगतान")) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    DropdownField(
-                        label = s.t("Payment Mode", "भुगतान माध्यम"),
-                        selected = currentPaymentLabel,
-                        options = paymentOptions.map { it.second },
-                        onSelect = { chosen ->
-                            method = paymentOptions.firstOrNull { it.second == chosen }?.first ?: "UPI"
-                        },
-                        testTag = "payment_dialog_method_dropdown"
-                    )
-
-                    if (method == "UPI") {
-                        DirectUpiAppChooserPanel(
-                            upiId = companySettings.upiId,
-                            payeeName = companySettings.upiPayeeName,
-                            amountInr = booking.finalAmount,
-                            onSelectApp = { app -> launchDirectUpi(app) },
-                            onOpenSystemUpiChooser = { launchDirectUpi(null) }
-                        )
-
-                        if (upiResultBanner != null) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = upiResultBanner!!,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = upiRef,
-                            onValueChange = { upiRef = it },
-                            label = { Text(s.t("UPI Transaction / UTR Reference *", "UPI ट्रांज़ैक्शन / UTR नंबर *")) },
-                            placeholder = { Text(s.t("Auto-filled after UPI app payment or enter UTR", "UPI भुगतान के बाद स्वतः भरेगा या UTR दर्ज करें")) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("upi_reference_input")
-                        )
-
-                        OutlinedButton(
-                            onClick = {
-                                screenshotPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                if (screenshotName.isBlank()) s.t("Attach Payment Screenshot (Optional)", "भुगतान स्क्रीनशॉट संलग्न करें (वैकल्पिक)")
-                                else "Attached: $screenshotName",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    } else {
+                    if (alreadyPaid) {
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = s.t(
-                                    "Payable in Cash: ₹${booking.finalAmount}. Submit cash notice below so Admin can confirm receipt.",
-                                    "नकद देय राशि: ₹${booking.finalAmount}। एडमिन पुष्टि के लिए नीचे नकद सूचना जमा करें।"
+                                    "Payment for this booking is already verified as PAID. You can download your official invoice PDF from Bookings or Payments.",
+                                    "इस बुकिंग का भुगतान पहले ही सत्यापित (PAID) है। आप बुकिंग या भुगतान सेक्शन से इनवॉइस PDF डाउनलोड कर सकते हैं।"
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(12.dp)
                             )
                         }
-                    }
+                    } else {
+                        DropdownField(
+                            label = s.t("Payment Mode", "भुगतान माध्यम"),
+                            selected = currentPaymentLabel,
+                            options = paymentOptions.map { it.second },
+                            onSelect = { chosen ->
+                                method = paymentOptions.firstOrNull { it.second == chosen }?.first ?: "UPI"
+                            },
+                            testTag = "payment_dialog_method_dropdown"
+                        )
 
-                    OutlinedTextField(
-                        value = notes,
-                        onValueChange = { notes = it },
-                        label = { Text(s.t("Payment Notes (Optional)", "भुगतान टिप्पणी (वैकल्पिक)")) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        if (method == "UPI") {
+                            if (companySettings.upiQrImageUrl.isNotBlank()) {
+                                OfficialPaymentQrCard(
+                                    companySettings = companySettings,
+                                    onMessage = viewModel::showToast,
+                                    amountInr = booking.finalAmount,
+                                    compact = true
+                                )
+                            }
+
+                            DirectUpiAppChooserPanel(
+                                upiId = companySettings.upiId,
+                                payeeName = companySettings.upiPayeeName,
+                                amountInr = booking.finalAmount,
+                                onSelectApp = { app -> launchDirectUpi(app) },
+                                onOpenSystemUpiChooser = { launchDirectUpi(null) },
+                                onCopyUpiId = {
+                                    viewModel.showToast(
+                                        s.t(
+                                            "UPI ID copied (${companySettings.upiId}). Pay ₹${booking.finalAmount} in your UPI app and enter the UTR below.",
+                                            "UPI ID कॉपी हो गई (${companySettings.upiId})। अपने UPI ऐप से ₹${booking.finalAmount} भुगतान कर नीचे UTR दर्ज करें।"
+                                        )
+                                    )
+                                }
+                            )
+
+                            if (upiResultBanner != null) {
+                                val bannerBg = when (upiOutcome) {
+                                    UpiOutcomeStatus.FAILURE -> MaterialTheme.colorScheme.errorContainer
+                                    UpiOutcomeStatus.CANCELLED -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                    UpiOutcomeStatus.PENDING -> MaterialTheme.colorScheme.tertiaryContainer
+                                    else -> MaterialTheme.colorScheme.secondaryContainer
+                                }
+                                val bannerFg = when (upiOutcome) {
+                                    UpiOutcomeStatus.FAILURE -> MaterialTheme.colorScheme.onErrorContainer
+                                    UpiOutcomeStatus.CANCELLED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    UpiOutcomeStatus.PENDING -> MaterialTheme.colorScheme.onTertiaryContainer
+                                    else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                }
+                                Surface(
+                                    color = bannerBg,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("upi_result_status_banner")
+                                ) {
+                                    Text(
+                                        text = upiResultBanner!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = bannerFg,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = upiRef,
+                                onValueChange = { upiRef = it },
+                                label = { Text(s.t("UPI Transaction / UTR Reference *", "UPI ट्रांज़ैक्शन / UTR नंबर *")) },
+                                placeholder = { Text(s.t("Enter 12-digit UTR / Ref after UPI payment", "UPI भुगतान के बाद 12 अंकों का UTR दर्ज करें")) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("upi_reference_input")
+                            )
+
+                            OutlinedButton(
+                                onClick = {
+                                    screenshotPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (screenshotName.isBlank()) s.t("Attach Payment Screenshot (Optional)", "भुगतान स्क्रीनशॉट संलग्न करें (वैकल्पिक)")
+                                    else "Attached: $screenshotName",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = s.t(
+                                        "Payable in Cash: ₹${booking.finalAmount}. Submit cash notice below so Admin can confirm receipt.",
+                                        "नकद देय राशि: ₹${booking.finalAmount}। एडमिन पुष्टि के लिए नीचे नकद सूचना जमा करें।"
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = notes,
+                            onValueChange = { notes = it },
+                            label = { Text(s.t("Payment Notes (Optional)", "भुगतान टिप्पणी (वैकल्पिक)")) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        if (method == "UPI" && upiRef.trim().length < 4) {
-                            viewModel.showToast(s.t("Complete UPI payment above or enter the UTR reference number.", "ऊपर UPI ऐप से भुगतान पूरा करें या UTR नंबर दर्ज करें।"))
-                        } else {
-                            viewModel.submitPaymentProof(
-                                bookingId = booking.id,
-                                paymentMethod = method,
-                                upiReference = upiRef,
-                                screenshotBase64 = screenshotB64,
-                                notes = notes
-                            ) { paymentTargetBooking = null }
+                if (!alreadyPaid) {
+                    Button(
+                        onClick = {
+                            if (submittingProof || isBusy) return@Button
+                            val cleanUtrAlnum = upiRef.trim().count { it.isLetterOrDigit() }
+                            if (method == "UPI" && cleanUtrAlnum < 6) {
+                                viewModel.showToast(
+                                    s.t(
+                                        "Complete UPI payment above and enter a valid UTR / transaction reference (at least 6 characters).",
+                                        "ऊपर UPI भुगतान पूरा करें और मान्य UTR / ट्रांज़ैक्शन नंबर (कम से कम 6 अक्षर) दर्ज करें।"
+                                    )
+                                )
+                            } else {
+                                submittingProof = true
+                                viewModel.submitPaymentProof(
+                                    bookingId = booking.id,
+                                    paymentMethod = method,
+                                    upiReference = upiRef,
+                                    screenshotBase64 = screenshotB64,
+                                    notes = notes
+                                ) {
+                                    submittingProof = false
+                                    paymentTargetBooking = null
+                                }
+                            }
+                        },
+                        enabled = !isBusy && !submittingProof,
+                        modifier = Modifier.testTag("submit_payment_proof_button")
+                    ) {
+                        if (isBusy || submittingProof) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                            Spacer(Modifier.width(6.dp))
                         }
-                    },
-                    enabled = !isBusy
-                ) { Text(s.submit) }
+                        Text(s.submit)
+                    }
+                }
             },
             dismissButton = {
-                TextButton(onClick = { paymentTargetBooking = null }) { Text(s.cancel) }
+                TextButton(
+                    onClick = { if (!submittingProof) paymentTargetBooking = null },
+                    enabled = !submittingProof
+                ) { Text(if (alreadyPaid) s.t("Close", "बंद करें") else s.cancel) }
             }
         )
     }
@@ -873,7 +977,8 @@ fun PatientDashboardScreen(
         BookingInvoiceDialog(
             booking = bk,
             companySettings = companySettings,
-            onDismiss = { invoiceTargetBooking = null }
+            onDismiss = { invoiceTargetBooking = null },
+            onMessage = viewModel::showToast
         )
     }
 }
@@ -896,6 +1001,7 @@ private fun PatientHomeTab(
     onOpenSupport: () -> Unit
 ) {
     val s = appStrings()
+    val context = LocalContext.current
     val currentHour = rememberCurrentHour24(isActive = isBannerVisible)
     val greetingText = GreetingTimeHelper.formatGreeting(
         hour24 = currentHour,
@@ -904,6 +1010,13 @@ private fun PatientHomeTab(
         isHindi = s.isHi
     )
     val activeBookings = bookings.filter { it.status !in setOf("COMPLETED", "CANCELLED", "REJECTED") }
+
+    LaunchedEffect(publishedServices) {
+        ServiceImagePrefetcher.prefetchThumbnails(
+            context = context,
+            imageUrls = publishedServices.map { it.imageUrl }
+        )
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -1116,10 +1229,14 @@ private fun PatientBookServiceTab(
         preferredShift: String,
         medicalRequirements: String,
         additionalInstructions: String,
-        paymentMethod: String
+        paymentMethod: String,
+        onError: (String) -> Unit,
+        onSubmitted: (String) -> Unit
     ) -> Unit
 ) {
     val s = appStrings()
+    var isSubmitting by rememberSaveable { mutableStateOf(false) }
+    var submitError by rememberSaveable { mutableStateOf<String?>(null) }
     val defaultDate = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
     var selectedPatientIndex by rememberSaveable { mutableIntStateOf(0) }
     val activePatient = patients.getOrNull(selectedPatientIndex) ?: patients.firstOrNull()
@@ -1192,8 +1309,10 @@ private fun PatientBookServiceTab(
     )
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding(),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -1307,7 +1426,8 @@ private fun PatientBookServiceTab(
                     ServiceImageBanner(
                         imageUrl = selectedService.imageUrl,
                         serviceName = selectedService.name,
-                        aspectRatio = 2.0f
+                        aspectRatio = 2.0f,
+                        quality = ServiceImageQuality.FULL
                     )
                     Text(
                         text = selectedService.description,
@@ -1503,43 +1623,149 @@ private fun PatientBookServiceTab(
         }
 
         item {
-            Button(
-                onClick = {
-                    when {
-                        serviceAddress.trim().length < 4 ->
-                            onMessage(s.t("Enter complete service address.", "कृपया पूरा सेवा पता दर्ज करें।"))
-                        activePricingModel == null || liveQuote == null ->
-                            onMessage(s.t("Select a valid pricing option.", "कृपया मान्य मूल्य विकल्प चुनें।"))
-                        else -> {
-                            onCreateDynamicBooking(
-                                activePatient,
-                                selectedService.id,
-                                activePricingModel,
-                                effectiveQty,
-                                couponCodeInput.trim(),
-                                serviceAddress,
-                                mapsLink,
-                                startDate,
-                                shift,
-                                medReq,
-                                instructions,
-                                paymentMethod
+            val effectiveSubmitting = isSubmitting || isBusy
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (liveQuote != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = s.t("Total Payable", "कुल देय राशि"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = s.t("Pending Admin Approval", "एडमिन स्वीकृति के बाद पुष्टि"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Text(
+                                text = "₹${liveQuote.finalPayableAmount}",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
-                },
-                enabled = !isBusy && liveQuote != null,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("submit_booking_button")
-            ) {
-                if (isBusy) {
-                    CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
+
+                    if (!submitError.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("booking_submit_error_banner")
+                        ) {
+                            Text(
+                                text = submitError!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            if (effectiveSubmitting) return@Button
+                            when {
+                                serviceAddress.trim().length < 4 -> {
+                                    val msg = s.t("Enter complete service address.", "कृपया पूरा सेवा पता दर्ज करें।")
+                                    submitError = msg
+                                    onMessage(msg)
+                                }
+                                activePricingModel == null || liveQuote == null -> {
+                                    val msg = s.t("Select a valid pricing option.", "कृपया मान्य मूल्य विकल्प चुनें।")
+                                    submitError = msg
+                                    onMessage(msg)
+                                }
+                                else -> {
+                                    submitError = null
+                                    isSubmitting = true
+                                    onCreateDynamicBooking(
+                                        activePatient,
+                                        selectedService.id,
+                                        activePricingModel,
+                                        effectiveQty,
+                                        couponCodeInput.trim(),
+                                        serviceAddress,
+                                        mapsLink,
+                                        startDate,
+                                        shift,
+                                        medReq,
+                                        instructions,
+                                        paymentMethod,
+                                        { errMsg ->
+                                            isSubmitting = false
+                                            submitError = errMsg
+                                        },
+                                        { _ ->
+                                            isSubmitting = false
+                                            submitError = null
+                                        }
+                                    )
+                                }
+                            }
+                        },
+                        enabled = !effectiveSubmitting && liveQuote != null,
+                        shape = AppLargeButtonShape,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 54.dp)
+                            .testTag("submit_booking_button")
+                    ) {
+                        if (effectiveSubmitting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = s.t("Submitting Request...", "अनुरोध भेजा जा रहा है..."),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Text(
+                                text = s.t("Request Service Booking", "सेवा बुकिंग अनुरोध भेजें"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = s.t(
+                            "Your booking will be created with PENDING status until reviewed and approved by our Admin team.",
+                            "आपकी बुकिंग 'लंबित (PENDING)' स्थिति में बनेगी और एडमिन टीम की स्वीकृति के बाद कन्फ़र्म होगी।"
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Text(s.t("Request Service Booking (Pending Approval)", "सेवा बुकिंग अनुरोध भेजें"), style = MaterialTheme.typography.titleMedium)
             }
         }
     }
@@ -1666,27 +1892,50 @@ private fun PatientBookingsTab(
                         OutlinedButton(
                             onClick = { onViewInvoice(bk) },
                             shape = AppButtonShape,
-                            modifier = Modifier.height(46.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("patient_booking_invoice_btn_${bk.id}")
                         ) {
-                            Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.ReceiptLong, contentDescription = "Download Invoice PDF", modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(s.t("Invoice", "इनवॉइस"))
+                            Text(s.t("Invoice PDF", "इनवॉइस PDF"), maxLines = 1)
                         }
                         if (bk.status !in setOf("CANCELLED", "REJECTED") && bk.paymentStatus in setOf("UNPAID", "PARTIALLY_PAID")) {
-                            FilledTonalButton(onClick = { onPayBooking(bk) }, shape = AppButtonShape, modifier = Modifier.weight(1f).height(46.dp)) {
+                            FilledTonalButton(
+                                onClick = { onPayBooking(bk) },
+                                shape = AppButtonShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("patient_booking_pay_btn_${bk.id}")
+                            ) {
                                 Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(s.t("Pay", "भुगतान"))
+                                Text(s.t("Pay", "भुगतान"), maxLines = 1)
                             }
                         }
                         if (bk.status !in setOf("COMPLETED", "CANCELLED", "REJECTED")) {
-                            OutlinedButton(onClick = { onCancelBooking(bk.id) }, shape = AppButtonShape, modifier = Modifier.height(46.dp)) {
-                                Text(s.cancel)
+                            OutlinedButton(
+                                onClick = { onCancelBooking(bk.id) },
+                                shape = AppButtonShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text(s.cancel, maxLines = 1)
                             }
                         }
                         if (bk.status == "COMPLETED" && bk.rating == 0L) {
-                            Button(onClick = { onReviewBooking(bk) }, shape = AppButtonShape, modifier = Modifier.weight(1f).height(46.dp)) {
-                                Text(s.t("Review", "समीक्षा"))
+                            Button(
+                                onClick = { onReviewBooking(bk) },
+                                shape = AppButtonShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Text(s.t("Review", "समीक्षा"), maxLines = 1)
                             }
                         }
                     }
@@ -1735,37 +1984,86 @@ private fun PatientPaymentsAndMedicineTab(
     val quickUpiLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val parsed = UpiPaymentHelper.parseActivityResult(result.data)
-        if (nextUnpaidBooking != null) {
-            onSubmitBookingPayment(
-                if (parsed.bestReference.isNotBlank()) nextUnpaidBooking.copy(upiReference = parsed.bestReference, paymentMethod = "UPI")
-                else nextUnpaidBooking.copy(paymentMethod = "UPI")
-            )
-            if (parsed.status == "SUCCESS") {
-                onMessage(s.t("UPI payment returned! Confirm UTR and tap Submit for Admin verification.", "UPI भुगतान पूरा हुआ! UTR जाँचें और एडमिन सत्यापन के लिए जमा करें।"))
+        val parsed = UpiPaymentHelper.parseActivityResult(result.resultCode, result.data)
+        val target = nextUnpaidBooking
+        when (parsed.outcomeStatus) {
+            UpiOutcomeStatus.SUCCESS -> {
+                if (target != null) {
+                    onSubmitBookingPayment(
+                        if (parsed.bestReference.isNotBlank()) target.copy(upiReference = parsed.bestReference, paymentMethod = "UPI")
+                        else target.copy(paymentMethod = "UPI")
+                    )
+                }
+                onMessage(
+                    s.t(
+                        "UPI app reported SUCCESS. Confirm the UTR and tap Submit — Admin verification is required before marking Paid.",
+                        "UPI ऐप ने भुगतान सफल बताया। UTR जाँचें और जमा करें — एडमिन सत्यापन के बाद ही 'Paid' होगा।"
+                    )
+                )
             }
-        } else if (parsed.status == "SUCCESS") {
-            onMessage(s.t("Payment completed via UPI! UTR: ${parsed.bestReference}", "UPI भुगतान पूरा हुआ! UTR: ${parsed.bestReference}"))
+            UpiOutcomeStatus.PENDING -> {
+                if (target != null) {
+                    onSubmitBookingPayment(
+                        if (parsed.bestReference.isNotBlank()) target.copy(upiReference = parsed.bestReference, paymentMethod = "UPI")
+                        else target.copy(paymentMethod = "UPI")
+                    )
+                }
+                onMessage(
+                    s.t(
+                        "UPI payment is PENDING. Check your UPI app history before retrying, and submit the UTR for Admin verification.",
+                        "UPI भुगतान लंबित (Pending) है। दोबारा भुगतान से पहले UPI हिस्ट्री जाँचें और UTR जमा करें।"
+                    )
+                )
+            }
+            UpiOutcomeStatus.FAILURE -> {
+                onMessage(
+                    s.t(
+                        "UPI payment failed${if (parsed.responseCode.isNotBlank()) " (Code: ${parsed.responseCode})" else ""}. Try another UPI app or use Copy UPI ID inside Pay Now.",
+                        "UPI भुगतान विफल रहा। दूसरा UPI ऐप आज़माएँ या 'भुगतान करें' में जाकर UPI ID कॉपी करें।"
+                    )
+                )
+            }
+            UpiOutcomeStatus.CANCELLED -> {
+                onMessage(s.t("UPI payment was cancelled.", "UPI भुगतान रद्द कर दिया गया।"))
+            }
+            UpiOutcomeStatus.UNKNOWN -> {
+                if (target != null) {
+                    onSubmitBookingPayment(target.copy(paymentMethod = "UPI"))
+                }
+                onMessage(
+                    s.t(
+                        "Returned from UPI app. If debited, enter your 12-digit UTR and submit for Admin verification.",
+                        "UPI ऐप से वापस आ गए। यदि पैसे कट गए हैं, तो 12 अंकों का UTR दर्ज कर जमा करें।"
+                    )
+                )
+            }
         }
     }
 
     fun launchQuickUpi(targetApp: InstalledUpiApp?) {
-        val amount = nextUnpaidBooking?.finalAmount ?: 0L
-        val ref = nextUnpaidBooking?.bookingCode ?: "HHH-PAY"
-        val note = if (nextUnpaidBooking != null) "Healthy Home ${nextUnpaidBooking.bookingCode}" else "Healthy Home Healthcare Payment"
+        val target = nextUnpaidBooking
+        if (target == null || target.finalAmount <= 0L) {
+            onMessage(s.t("No unpaid booking is due right now.", "अभी कोई लंबित बिल नहीं है।"))
+            return
+        }
+        if (!UpiPaymentHelper.isValidUpiVpa(companySettings.upiId)) {
+            onMessage(s.t("Business UPI ID is not configured properly.", "व्यवसाय UPI आईडी सही नहीं है।"))
+            return
+        }
+        val attemptRef = UpiPaymentHelper.generateAttemptTransactionRef(target.bookingCode)
         val uri = UpiPaymentHelper.buildUpiPaymentUri(
             upiId = companySettings.upiId,
             payeeName = companySettings.upiPayeeName,
-            amountInr = amount,
-            transactionNote = note,
-            transactionRef = ref
+            amountInr = target.finalAmount,
+            transactionNote = "Healthy Home ${target.bookingCode}",
+            transactionRef = attemptRef
         )
         val intent = if (targetApp != null) {
             UpiPaymentHelper.buildDirectUpiIntent(uri, targetApp.packageName)
         } else {
             Intent.createChooser(
                 UpiPaymentHelper.buildDirectUpiIntent(uri, null),
-                s.t("Pay via UPI App", "UPI ऐप से भुगतान करें")
+                s.t("Pay ₹${target.finalAmount} via UPI App", "UPI ऐप से ₹${target.finalAmount} भुगतान करें")
             )
         }
         runCatching { quickUpiLauncher.launch(intent) }
@@ -1797,24 +2095,44 @@ private fun PatientPaymentsAndMedicineTab(
     )
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding(),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Direct In-App UPI App Suggestions Card (replaces Copy UPI ID)
+        // Direct In-App UPI App Suggestions Card (with Copy UPI ID fallback)
         item {
             DirectUpiQuickPayCard(
                 companySettings = companySettings,
                 pendingAmountInr = nextUnpaidBooking?.finalAmount ?: 0L,
                 pendingLabel = nextUnpaidBooking?.let {
                     s.t(
-                        "Next due: ${it.bookingCode} (${it.serviceName}) • Tap any UPI app to pay directly",
-                        "लंबित बिल: ${it.bookingCode} (${it.serviceName}) • सीधे भुगतान के लिए UPI ऐप चुनें"
+                        "Next due: ${it.bookingCode} (${it.serviceName}) • Tap any UPI app or Copy UPI ID",
+                        "लंबित बिल: ${it.bookingCode} (${it.serviceName}) • UPI ऐप चुनें या UPI ID कॉपी करें"
                     )
                 },
                 onSelectApp = { app -> launchQuickUpi(app) },
-                onOpenSystemUpiChooser = { launchQuickUpi(null) }
+                onOpenSystemUpiChooser = { launchQuickUpi(null) },
+                onCopyUpiId = {
+                    onMessage(
+                        s.t(
+                            "UPI ID copied (${companySettings.upiId}). After paying, tap Pay Now to submit your UTR.",
+                            "UPI ID कॉपी हो गई (${companySettings.upiId})। भुगतान के बाद 'भुगतान करें' पर टैप कर UTR दर्ज करें।"
+                        )
+                    )
+                }
             )
+        }
+
+        if (companySettings.upiQrImageUrl.isNotBlank()) {
+            item {
+                OfficialPaymentQrCard(
+                    companySettings = companySettings,
+                    onMessage = onMessage,
+                    amountInr = nextUnpaidBooking?.finalAmount?.takeIf { it > 0L }
+                )
+            }
         }
 
         // Booking Payment Receipts & History
@@ -1867,16 +2185,30 @@ private fun PatientPaymentsAndMedicineTab(
                             Text("UTR/Ref: ${bk.upiReference}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { onViewInvoice(bk) }, shape = AppButtonShape) {
-                                Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                            OutlinedButton(
+                                onClick = { onViewInvoice(bk) },
+                                shape = AppButtonShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("patient_payment_invoice_btn_${bk.id}")
+                            ) {
+                                Icon(Icons.Default.ReceiptLong, contentDescription = "Download Invoice PDF", modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(s.t("View Invoice", "इनवॉइस देखें"))
+                                Text(s.t("Download Invoice", "इनवॉइस PDF"), maxLines = 1)
                             }
                             if (bk.paymentStatus in setOf("UNPAID", "PARTIALLY_PAID") && bk.status !in setOf("CANCELLED", "REJECTED")) {
-                                FilledTonalButton(onClick = { onSubmitBookingPayment(bk) }, shape = AppButtonShape) {
+                                FilledTonalButton(
+                                    onClick = { onSubmitBookingPayment(bk) },
+                                    shape = AppButtonShape,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("patient_payment_pay_now_btn_${bk.id}")
+                                ) {
                                     Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(s.t("Pay Now", "भुगतान करें"))
+                                    Text(s.t("Pay Now", "भुगतान करें"), maxLines = 1)
                                 }
                             }
                         }
@@ -2138,6 +2470,13 @@ private fun PatientProfileTab(
                     }
                 }
             }
+        }
+
+        item {
+            OfficialPaymentQrCard(
+                companySettings = companySettings,
+                onMessage = onMessage
+            )
         }
 
         item {

@@ -338,6 +338,8 @@ service cloud.firestore {
              data.upiId is string && data.upiId.size() >= 3 && data.upiId.size() <= 100 &&
              data.upiPayeeName is string && data.upiPayeeName.size() >= 2 && data.upiPayeeName.size() <= 120 &&
              isOptionalString(data, 'adminPhoneE164', 20) &&
+             isOptionalPhotoUrl(data, 'upiQrImageUrl') &&
+             isOptionalString(data, 'upiQrStoragePath', 300) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -730,7 +732,7 @@ service cloud.firestore {
                                isValidId(settingId) &&
                                isAdmin() &&
                                incoming().keys().hasAll(['companyName', 'tagline', 'address', 'phone', 'email', 'website', 'upiId', 'upiPayeeName', 'updatedAt']) &&
-                               incoming().keys().hasOnly(['companyName', 'tagline', 'address', 'phone', 'email', 'website', 'upiId', 'upiPayeeName', 'adminPhoneE164', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['companyName', 'tagline', 'address', 'phone', 'email', 'website', 'upiId', 'upiPayeeName', 'adminPhoneE164', 'upiQrImageUrl', 'upiQrStoragePath', 'updatedAt']) &&
                                isValidCompanySettings(incoming());
       allow delete: if false;
     }

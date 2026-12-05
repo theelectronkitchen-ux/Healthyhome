@@ -871,6 +871,60 @@ class HealthyHomeViewModel(
         }
     }
 
+    fun adminUploadPaymentQr(context: Context, imageUri: Uri) {
+        if (!isAdminUser) {
+            _toastMessage.value = "Only authorized Admin accounts can update the Payment QR code."
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            val current = companySettings.value
+            val uploadRes = com.example.data.util.PaymentQrStorageHelper.uploadAdminQrImage(
+                context = context,
+                imageUri = imageUri,
+                previousStoragePath = current.upiQrStoragePath
+            )
+            uploadRes.onSuccess { uploaded ->
+                val saveRes = repository.adminUpdatePaymentQr(
+                    currentSettings = current,
+                    newQrImageUrl = uploaded.downloadUrl,
+                    newQrStoragePath = uploaded.storagePath
+                )
+                saveRes.onSuccess {
+                    _toastMessage.value = "Official Payment QR Code updated! Visible immediately to all patients."
+                }.onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "QR uploaded, but failed to save settings."
+                }
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to upload Payment QR image."
+            }
+            _busy.value = false
+        }
+    }
+
+    fun adminRemovePaymentQr() {
+        if (!isAdminUser) {
+            _toastMessage.value = "Only authorized Admin accounts can remove the Payment QR code."
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            val current = companySettings.value
+            val oldPath = current.upiQrStoragePath
+            val res = repository.adminUpdatePaymentQr(
+                currentSettings = current,
+                newQrImageUrl = "",
+                newQrStoragePath = ""
+            )
+            if (res.isSuccess && oldPath.isNotBlank()) {
+                com.example.data.util.PaymentQrStorageHelper.deleteStorageQrBestEffort(oldPath)
+            }
+            _busy.value = false
+            res.onSuccess { _toastMessage.value = "Payment QR Code removed." }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Failed to remove Payment QR Code." }
+        }
+    }
+
     // --- ADMIN WALLPAPER MANAGEMENT ---
 
     fun adminUploadWallpapers(context: Context, uris: List<Uri>) {
@@ -1159,8 +1213,10 @@ class HealthyHomeViewModel(
         medicalRequirements: String,
         additionalInstructions: String,
         paymentMethod: String,
+        onError: (String) -> Unit = {},
         onSuccess: (String) -> Unit
     ) {
+        if (_busy.value) return
         viewModelScope.launch {
             _busy.value = true
             val res = repository.createDynamicBooking(
@@ -1179,10 +1235,12 @@ class HealthyHomeViewModel(
             )
             _busy.value = false
             res.onSuccess { code ->
-                _toastMessage.value = "Booking $code created (PENDING Admin approval)"
+                _toastMessage.value = "Booking $code submitted successfully (Pending Admin Approval)"
                 onSuccess(code)
             }.onFailure { err ->
-                _toastMessage.value = err.localizedMessage ?: "Failed to create booking"
+                val message = err.localizedMessage ?: "Failed to submit booking request. Please try again."
+                _toastMessage.value = message
+                onError(message)
             }
         }
     }

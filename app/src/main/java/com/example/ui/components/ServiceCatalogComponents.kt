@@ -1,6 +1,13 @@
 package com.example.ui.components
 
+import android.content.Context
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -9,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -24,24 +32,36 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -51,8 +71,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
+import coil.imageLoader
+import coil.memory.MemoryCache
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.example.data.model.CompanySettings
 import com.example.data.model.DiscountEvalStatus
 import com.example.data.model.DiscountType
@@ -61,14 +87,64 @@ import com.example.data.model.ServiceBooking
 import com.example.data.model.ServicePricingEngine
 import com.example.data.model.ServicePricingModel
 import com.example.data.model.ServicePricingQuote
+import com.example.data.util.InvoicePdfFormatter
+import com.example.data.util.InvoicePdfGenerator
+import com.example.data.util.SavedInvoicePdf
 import com.example.i18n.appStrings
 import com.example.ui.theme.HealthyHomeThemeTokens
 import java.text.SimpleDateFormat
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
  * Aspect-ratio-preserving service banner image that supports both remote Firebase Storage URLs
  * and local unsaved byte previews (before upload) without cropping distortion.
+ */
+enum class ServiceImageQuality(val widthPx: Int, val heightPx: Int, val cacheTag: String) {
+    THUMBNAIL(widthPx = 640, heightPx = 360, cacheTag = "thumb"),
+    FULL(widthPx = 1280, heightPx = 720, cacheTag = "full")
+}
+
+object ServiceImagePrefetcher {
+    fun thumbnailCacheKey(imageUrl: String): String =
+        "${imageUrl.trim()}_${ServiceImageQuality.THUMBNAIL.cacheTag}"
+
+    fun cacheKey(imageUrl: String, quality: ServiceImageQuality): String =
+        "${imageUrl.trim()}_${quality.cacheTag}"
+
+    /**
+     * Asynchronously warms Coil's disk and memory caches with thumbnail-sized decodes for
+     * visible/upcoming service cards without blocking the main UI thread.
+     */
+    fun prefetchThumbnails(context: Context, imageUrls: List<String>, maxCount: Int = 6) {
+        val loader = context.imageLoader
+        imageUrls.asSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("https://") }
+            .distinct()
+            .take(maxCount)
+            .forEach { url ->
+                val request = ImageRequest.Builder(context)
+                    .data(url)
+                    .size(ServiceImageQuality.THUMBNAIL.widthPx, ServiceImageQuality.THUMBNAIL.heightPx)
+                    .scale(Scale.FILL)
+                    .precision(Precision.INEXACT)
+                    .allowRgb565(true)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .memoryCacheKey(thumbnailCacheKey(url))
+                    .diskCacheKey(url)
+                    .build()
+                loader.enqueue(request)
+            }
+    }
+}
+
+/**
+ * Aspect-ratio-preserving service banner image that supports both remote Firebase Storage URLs
+ * and local unsaved byte previews (before upload) without cropping distortion.
+ * Uses lightweight AsyncImage (no subcomposition overhead in LazyColumn), thumbnail-first
+ * memory reuse, persistent disk/memory caching, smooth shimmer loading, and branded fallback.
  */
 @Composable
 fun ServiceImageBanner(
@@ -76,12 +152,40 @@ fun ServiceImageBanner(
     serviceName: String,
     modifier: Modifier = Modifier,
     localPreviewBytes: ByteArray? = null,
-    aspectRatio: Float = 16f / 9f
+    aspectRatio: Float = 16f / 9f,
+    quality: ServiceImageQuality = ServiceImageQuality.THUMBNAIL
 ) {
     val context = LocalContext.current
     val decodedPreview = remember(localPreviewBytes) {
         localPreviewBytes?.let { bytes ->
             runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    var imageState by remember(imageUrl, quality) {
+        mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
+    }
+
+    val imageRequest = remember(imageUrl, quality, context) {
+        if (imageUrl.isBlank()) {
+            null
+        } else {
+            val builder = ImageRequest.Builder(context)
+                .data(imageUrl.trim())
+                .size(quality.widthPx, quality.heightPx)
+                .scale(Scale.FILL)
+                .precision(Precision.INEXACT)
+                .allowRgb565(true)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .memoryCacheKey(ServiceImagePrefetcher.cacheKey(imageUrl, quality))
+                .diskCacheKey(imageUrl.trim())
+                .crossfade(180)
+            if (quality == ServiceImageQuality.FULL) {
+                builder.placeholderMemoryCacheKey(
+                    MemoryCache.Key(ServiceImagePrefetcher.thumbnailCacheKey(imageUrl))
+                )
+            }
+            builder.build()
         }
     }
 
@@ -109,26 +213,75 @@ fun ServiceImageBanner(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            imageUrl.isNotBlank() -> {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(imageUrl)
-                        .crossfade(true)
-                        .build(),
+            imageRequest != null -> {
+                AsyncImage(
+                    model = imageRequest,
                     contentDescription = "$serviceName image",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    loading = {
-                        ServiceImageFallback(serviceName = serviceName)
-                    },
-                    error = {
+                    onState = { state -> imageState = state },
+                    modifier = Modifier.fillMaxSize()
+                )
+                when (imageState) {
+                    is AsyncImagePainter.State.Loading, is AsyncImagePainter.State.Empty -> {
+                        ServiceImageShimmerPlaceholder(serviceName = serviceName)
+                    }
+                    is AsyncImagePainter.State.Error -> {
                         ServiceImageFallback(serviceName = serviceName)
                     }
-                )
+                    is AsyncImagePainter.State.Success -> Unit
+                }
             }
             else -> {
                 ServiceImageFallback(serviceName = serviceName)
             }
+        }
+    }
+}
+
+@Composable
+private fun ServiceImageShimmerPlaceholder(serviceName: String) {
+    val transition = rememberInfiniteTransition(label = "service_img_shimmer")
+    val shift by transition.animateFloat(
+        initialValue = -300f,
+        targetValue = 900f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "service_img_shimmer_shift"
+    )
+    val baseColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val highlightColor = MaterialTheme.colorScheme.surfaceContainerLowest
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(baseColor, highlightColor, baseColor),
+                    start = Offset(shift, 0f),
+                    end = Offset(shift + 280f, 180f)
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.MedicalServices,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                modifier = Modifier.size(28.dp)
+            )
+            Text(
+                text = serviceName.ifBlank { "Loading..." },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -567,34 +720,34 @@ private fun PriceRow(
 
 /**
  * Branded Booking Invoice & Summary dialog that ALWAYS reads the immutable pricing snapshot
- * stored on the booking document — never live/current Admin service prices.
+ * stored on the booking document — never live/current Admin service prices — and supports
+ * professional A4 PDF Download, Share, and Print actions.
  */
 @Composable
 fun BookingInvoiceDialog(
     booking: ServiceBooking,
     companySettings: CompanySettings,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onMessage: (String) -> Unit = {}
 ) {
     val s = appStrings()
     val ext = HealthyHomeThemeTokens.colors
-    val hasSnapshot = booking.pricingVersion > 0L
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var pdfBusyAction by remember(booking.id) { mutableStateOf<String?>(null) }
+    var lastSavedPdf by remember(booking.id) { mutableStateOf<SavedInvoicePdf?>(null) }
+    var pdfFeedback by remember(booking.id) { mutableStateOf<String?>(null) }
+    var pdfError by remember(booking.id) { mutableStateOf<String?>(null) }
+
+    val pricing = remember(booking) { InvoicePdfFormatter.extractHistoricalPricing(booking) }
+    val invoiceNumber = remember(booking) { InvoicePdfFormatter.buildInvoiceNumber(booking) }
+    val isVerifiedPaid = remember(booking) { InvoicePdfFormatter.isVerifiedPaid(booking) }
+    val hasSnapshot = pricing.pricingVersion > 0L
     val createdLabel = remember(booking.createdAt) {
         booking.createdAt?.toDate()?.let {
             SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US).format(it)
         } ?: booking.startDate
-    }
-    val modelObj = remember(booking.pricingModel) {
-        if (booking.pricingModel.isNotBlank()) ServicePricingModel.fromCode(booking.pricingModel) else null
-    }
-    val originalAmount = if (hasSnapshot && booking.originalServiceAmount > 0L) {
-        booking.originalServiceAmount
-    } else {
-        booking.serviceAmount
-    }
-    val taxableAmount = if (hasSnapshot) {
-        booking.taxableAmount
-    } else {
-        (originalAmount - booking.discount).coerceAtLeast(0L)
     }
 
     AlertDialog(
@@ -608,14 +761,20 @@ fun BookingInvoiceDialog(
                 BrandLogoBadge(size = 38.dp)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = s.t("Service Invoice", "सेवा इनवॉइस"),
+                        text = if (isVerifiedPaid) {
+                            s.t("Tax Invoice / Receipt", "टैक्स इनवॉइस / रसीद")
+                        } else {
+                            s.t("Proforma Invoice", "प्रोफॉर्मा इनवॉइस")
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = companySettings.companyName,
+                        text = "${companySettings.companyName} • $invoiceNumber",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -642,60 +801,60 @@ fun BookingInvoiceDialog(
                     ServiceImageBanner(
                         imageUrl = booking.serviceImageUrl,
                         serviceName = booking.serviceName,
-                        aspectRatio = 2.1f
+                        aspectRatio = 2.1f,
+                        quality = ServiceImageQuality.THUMBNAIL
                     )
                 }
 
-                PriceRow(s.t("Booking Ref", "बुकिंग संदर्भ"), booking.bookingCode)
+                PriceRow(s.t("Invoice Number", "इनवॉइस संख्या"), invoiceNumber)
+                PriceRow(s.t("Booking ID", "बुकिंग आईडी"), booking.bookingCode)
                 PriceRow(s.t("Booked On", "बुकिंग तिथि"), createdLabel)
                 PriceRow(s.t("Patient", "मरीज"), "${booking.patientName} (${booking.patientMobile})")
                 PriceRow(s.t("Service", "सेवा"), booking.serviceName)
                 PriceRow(s.t("Start Date & Shift", "तिथि व शिफ्ट"), "${booking.startDate} • ${booking.preferredShift}")
 
-                if (modelObj != null && booking.quantity > 0L) {
-                    val unitDesc = when (modelObj) {
+                if (pricing.pricingModel != null && pricing.quantity > 0L) {
+                    val unitDesc = when (pricing.pricingModel) {
                         ServicePricingModel.FIXED -> "Fixed Package"
-                        ServicePricingModel.DAILY -> "${booking.quantity} day(s)"
-                        ServicePricingModel.WEEKLY -> "${booking.quantity} week(s)"
-                        ServicePricingModel.MONTHLY -> "${booking.quantity} month(s)"
+                        ServicePricingModel.DAILY -> "${pricing.quantity} day(s)"
+                        ServicePricingModel.WEEKLY -> "${pricing.quantity} week(s)"
+                        ServicePricingModel.MONTHLY -> "${pricing.quantity} month(s)"
                     }
-                    PriceRow(s.t("Pricing Model", "मूल्य मॉडल"), "${modelObj.labelEn} ($unitDesc)")
-                    PriceRow(s.t("Unit Rate", "इकाई दर"), "₹${booking.unitPrice}")
+                    PriceRow(s.t("Pricing Model", "मूल्य मॉडल"), "${pricing.pricingModel.labelEn} ($unitDesc)")
+                    PriceRow(s.t("Unit Rate", "इकाई दर"), "₹${pricing.unitPrice}")
                 } else {
                     PriceRow(s.t("Duration", "अवधि"), "${booking.durationDays} day(s)")
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                PriceRow(s.t("Original Service Price", "मूल सेवा शुल्क"), "₹$originalAmount")
-                if (booking.discount > 0L) {
-                    val couponSuffix = booking.discountCouponCode.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()
+                PriceRow(s.t("Original Service Price", "मूल सेवा शुल्क"), "₹${pricing.originalServiceAmount}")
+                if (pricing.discountAmount > 0L) {
+                    val couponSuffix = pricing.discountCouponCode.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()
                     PriceRow(
                         label = s.t("Discount Applied$couponSuffix", "लागू छूट$couponSuffix"),
-                        value = "-₹${booking.discount}",
+                        value = "-₹${pricing.discountAmount}",
                         valueColor = ext.statusVerifiedFg
                     )
                 }
-                PriceRow(s.t("Taxable Service Amount", "कर-योग्य राशि"), "₹$taxableAmount")
+                PriceRow(s.t("Taxable Service Amount", "कर-योग्य राशि"), "₹${pricing.taxableAmount}")
 
-                if (hasSnapshot) {
-                    val gstRowLabel = if (booking.gstApplicable && booking.gstRatePercent > 0.0) {
-                        "GST (${ServicePricingEngine.formatRate(booking.gstRatePercent)}% Exclusive)"
-                    } else {
-                        "GST (Not Applicable)"
-                    }
-                    PriceRow(gstRowLabel, if (booking.gstAmount > 0L) "+₹${booking.gstAmount}" else "₹0")
+                if (pricing.showGstRow) {
+                    val gstRowLabel = "GST (${ServicePricingEngine.formatRate(pricing.gstRatePercent)}% Exclusive)"
+                    PriceRow(gstRowLabel, "+₹${pricing.gstAmount}")
                 }
 
-                if (booking.additionalCharges > 0L) {
-                    PriceRow(s.t("Additional Charges", "अतिरिक्त शुल्क"), "+₹${booking.additionalCharges}")
+                if (pricing.additionalCharges > 0L) {
+                    PriceRow(s.t("Additional Charges", "अतिरिक्त शुल्क"), "+₹${pricing.additionalCharges}")
                 }
 
-                PriceRow(
-                    label = s.t("Travel Charges Included", "यात्रा शुल्क शामिल"),
-                    value = "₹0",
-                    valueColor = ext.statusVerifiedFg
-                )
+                if (pricing.travelChargesIncluded) {
+                    PriceRow(
+                        label = s.t("Travel Charges Included", "यात्रा शुल्क शामिल"),
+                        value = "₹0",
+                        valueColor = ext.statusVerifiedFg
+                    )
+                }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -710,7 +869,7 @@ fun BookingInvoiceDialog(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "₹${booking.finalAmount}",
+                        text = "₹${pricing.finalPayableAmount}",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -738,16 +897,199 @@ fun BookingInvoiceDialog(
                         if (booking.upiReference.isNotBlank()) {
                             Text("UTR / Ref: ${booking.upiReference}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
+                        if (!isVerifiedPaid) {
+                            Text(
+                                text = s.t(
+                                    "Payment is not yet verified as Paid. Downloaded PDF will accurately reflect ${InvoicePdfFormatter.resolvePaymentStatusDisplay(booking.paymentStatus)}.",
+                                    "भुगतान अभी Paid सत्यापित नहीं है। PDF में वास्तविक भुगतान स्थिति दिखाई जाएगी।"
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.statusPendingFg
+                            )
+                        }
                         if (hasSnapshot) {
                             Text(
                                 text = s.t(
-                                    "Locked at booking time (Pricing Snapshot v${booking.pricingVersion}). Future price changes do not affect this invoice.",
-                                    "बुकिंग के समय लॉक की गई दरें (स्नैपशॉट v${booking.pricingVersion})। भविष्य के मूल्य परिवर्तन इस इनवॉइस को नहीं बदलेंगे।"
+                                    "Locked at booking time (Pricing Snapshot v${pricing.pricingVersion}). Future price changes do not affect this invoice.",
+                                    "बुकिंग के समय लॉक की गई दरें (स्नैपशॉट v${pricing.pricingVersion})। भविष्य के मूल्य परिवर्तन इस इनवॉइस को नहीं बदलेंगे।"
                                 ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+
+                // PDF Download / Share / Print Actions
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Button(
+                    onClick = {
+                        if (pdfBusyAction != null) return@Button
+                        pdfBusyAction = "DOWNLOAD"
+                        pdfError = null
+                        pdfFeedback = null
+                        scope.launch {
+                            val res = InvoicePdfGenerator.downloadInvoicePdf(context, booking, companySettings)
+                            pdfBusyAction = null
+                            res.onSuccess { saved ->
+                                lastSavedPdf = saved
+                                val msg = s.t(
+                                    "Saved PDF to ${saved.displayLocation}",
+                                    "PDF सेव हो गई: ${saved.displayLocation}"
+                                )
+                                pdfFeedback = msg
+                                onMessage(msg)
+                            }.onFailure { err ->
+                                val msg = err.localizedMessage ?: s.t("Could not download Invoice PDF.", "इनवॉइस PDF डाउनलोड नहीं हो सकी।")
+                                pdfError = msg
+                                onMessage(msg)
+                            }
+                        }
+                    },
+                    enabled = pdfBusyAction == null,
+                    shape = AppButtonShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("invoice_download_pdf_button")
+                ) {
+                    if (pdfBusyAction == "DOWNLOAD") {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(s.t("Generating A4 PDF...", "PDF तैयार हो रही है..."), maxLines = 1)
+                    } else {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(s.t("Download Invoice PDF", "इनवॉइस PDF डाउनलोड करें"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            if (pdfBusyAction != null) return@OutlinedButton
+                            pdfBusyAction = "SHARE"
+                            pdfError = null
+                            scope.launch {
+                                val res = InvoicePdfGenerator.createShareablePdfUri(context, booking, companySettings)
+                                pdfBusyAction = null
+                                res.onSuccess { (uri, _) ->
+                                    runCatching {
+                                        context.startActivity(InvoicePdfGenerator.buildShareIntent(uri, booking))
+                                    }.onFailure {
+                                        val msg = s.t("No app available to share PDF.", "PDF शेयर करने के लिए कोई ऐप नहीं मिला।")
+                                        pdfError = msg
+                                        onMessage(msg)
+                                    }
+                                }.onFailure { err ->
+                                    val msg = err.localizedMessage ?: s.t("Failed to prepare PDF for sharing.", "PDF शेयर करने में विफल।")
+                                    pdfError = msg
+                                    onMessage(msg)
+                                }
+                            }
+                        },
+                        enabled = pdfBusyAction == null,
+                        shape = AppButtonShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("invoice_share_pdf_button")
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = "Share PDF", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.t("Share", "शेयर"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (pdfBusyAction != null) return@OutlinedButton
+                            pdfBusyAction = "PRINT"
+                            pdfError = null
+                            scope.launch {
+                                val res = InvoicePdfGenerator.startPrintJob(context, booking, companySettings)
+                                pdfBusyAction = null
+                                res.onFailure { err ->
+                                    val msg = err.localizedMessage ?: s.t("Printing is unavailable on this device.", "इस डिवाइस पर प्रिंट उपलब्ध नहीं है।")
+                                    pdfError = msg
+                                    onMessage(msg)
+                                }
+                            }
+                        },
+                        enabled = pdfBusyAction == null,
+                        shape = AppButtonShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("invoice_print_pdf_button")
+                    ) {
+                        Icon(Icons.Default.Print, contentDescription = "Print PDF", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.t("Print", "प्रिंट"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                if (pdfFeedback != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = ext.statusVerifiedBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = pdfFeedback!!,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ext.statusVerifiedFg
+                            )
+                            lastSavedPdf?.let { saved ->
+                                FilledTonalButton(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(InvoicePdfGenerator.buildViewPdfIntent(saved.uri))
+                                        }.onFailure {
+                                            onMessage(s.t("No PDF viewer app installed. File is saved in ${saved.displayLocation}.", "PDF व्यूअर ऐप नहीं मिला। फ़ाइल ${saved.displayLocation} में सेव है।"))
+                                        }
+                                    },
+                                    shape = AppButtonShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(40.dp)
+                                        .testTag("invoice_open_saved_pdf_button")
+                                ) {
+                                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(s.t("Open Saved PDF", "सेव की गई PDF खोलें"), maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (pdfError != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = pdfError!!,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
                     }
                 }
             }

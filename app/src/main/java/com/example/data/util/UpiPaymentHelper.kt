@@ -1,5 +1,6 @@
 package com.example.data.util
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,7 +12,16 @@ import android.net.Uri
 import android.os.Build
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import java.net.URLDecoder
 import java.util.Locale
+
+enum class UpiOutcomeStatus {
+    SUCCESS,
+    PENDING,
+    FAILURE,
+    CANCELLED,
+    UNKNOWN
+}
 
 data class InstalledUpiApp(
     val packageName: String,
@@ -25,13 +35,24 @@ data class UpiPaymentResponse(
     val txnId: String,
     val approvalRefNo: String,
     val responseCode: String,
-    val rawResponse: String
+    val rawResponse: String,
+    val outcomeStatus: UpiOutcomeStatus = when (status.uppercase(Locale.US)) {
+        "SUCCESS" -> UpiOutcomeStatus.SUCCESS
+        "SUBMITTED", "PENDING" -> UpiOutcomeStatus.PENDING
+        "FAILURE", "FAILED" -> UpiOutcomeStatus.FAILURE
+        "CANCELLED", "CANCELED" -> UpiOutcomeStatus.CANCELLED
+        else -> UpiOutcomeStatus.UNKNOWN
+    }
 ) {
     val bestReference: String
         get() = approvalRefNo.ifBlank { txnId }
 }
 
 object UpiPaymentHelper {
+
+    private val vpaRegex = Regex("^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9]{2,32}$")
+    private val safeTextRegex = Regex("[^a-zA-Z0-9 ]")
+    private val alphanumericRegex = Regex("[^a-zA-Z0-9]")
 
     private val popularPackagePriority = mapOf(
         "com.google.android.apps.nbu.paisa.user" to 1, // Google Pay
@@ -49,6 +70,47 @@ object UpiPaymentHelper {
         "com.freecharge.android" to 13                 // Freecharge
     )
 
+    fun isValidUpiVpa(vpa: String): Boolean = vpaRegex.matches(vpa.trim())
+
+    fun sanitizePayeeName(payeeName: String): String {
+        return payeeName
+            .replace(safeTextRegex, " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(50)
+            .ifBlank { "Healthy Home Healthcare" }
+    }
+
+    fun sanitizeTransactionNote(note: String): String {
+        return note
+            .replace(safeTextRegex, " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(50)
+            .ifBlank { "Healthy Home Healthcare" }
+    }
+
+    /**
+     * Generates a clean, NPCI-safe alphanumeric transaction reference (`tr`, <= 35 chars)
+     * that is unique per payment attempt so UPI apps do not reject retries as duplicate `tr`.
+     */
+    fun generateAttemptTransactionRef(
+        bookingCode: String,
+        timestampMs: Long = System.currentTimeMillis()
+    ): String {
+        val base = bookingCode.replace(alphanumericRegex, "").uppercase(Locale.US).take(18).ifBlank { "HHHPAY" }
+        val suffix = (timestampMs % 10_000_000L).toString().padStart(7, '0')
+        return "${base}T$suffix".take(35)
+    }
+
+    fun sanitizeTransactionRef(transactionRef: String): String {
+        return transactionRef.replace(alphanumericRegex, "").uppercase(Locale.US).take(35)
+    }
+
+    fun formatAmountInr(amountInr: Long): String {
+        return String.format(Locale.US, "%.2f", amountInr.toDouble())
+    }
+
     fun buildUpiPaymentUri(
         upiId: String,
         payeeName: String,
@@ -56,18 +118,24 @@ object UpiPaymentHelper {
         transactionNote: String,
         transactionRef: String
     ): Uri {
+        val cleanVpa = upiId.trim()
+        val cleanPayeeName = sanitizePayeeName(payeeName)
+        val cleanNote = sanitizeTransactionNote(transactionNote)
+        val cleanRef = sanitizeTransactionRef(transactionRef)
+
         val builder = Uri.Builder()
             .scheme("upi")
             .authority("pay")
-            .appendQueryParameter("pa", upiId.trim())
-            .appendQueryParameter("pn", payeeName.trim().ifBlank { "Healthy Home Healthcare" })
-            .appendQueryParameter("tn", transactionNote.trim().take(60))
+            .appendQueryParameter("pa", cleanVpa)
+            .appendQueryParameter("pn", cleanPayeeName)
+            .appendQueryParameter("tn", cleanNote)
             .appendQueryParameter("cu", "INR")
-        if (transactionRef.isNotBlank()) {
-            builder.appendQueryParameter("tr", transactionRef.trim().take(35))
+
+        if (cleanRef.isNotBlank()) {
+            builder.appendQueryParameter("tr", cleanRef)
         }
         if (amountInr > 0L) {
-            builder.appendQueryParameter("am", String.format(Locale.US, "%.2f", amountInr.toDouble()))
+            builder.appendQueryParameter("am", formatAmountInr(amountInr))
         }
         return builder.build()
     }
@@ -125,40 +193,122 @@ object UpiPaymentHelper {
                 txnId = "",
                 approvalRefNo = "",
                 responseCode = "",
-                rawResponse = ""
+                rawResponse = "",
+                outcomeStatus = UpiOutcomeStatus.CANCELLED
             )
         }
 
         val params = mutableMapOf<String, String>()
-        cleaned.split("&").forEach { pair ->
-            val parts = pair.split("=", limit = 2)
-            if (parts.size == 2) {
-                params[parts[0].trim().lowercase(Locale.US)] = parts[1].trim()
+        if (cleaned.contains("=")) {
+            cleaned.split("&").forEach { pair ->
+                val parts = pair.split("=", limit = 2)
+                if (parts.size == 2) {
+                    val key = parts[0].trim().lowercase(Locale.US)
+                    val decoded = runCatching { URLDecoder.decode(parts[1].trim(), "UTF-8") }
+                        .getOrDefault(parts[1].trim())
+                    params[key] = decoded
+                }
             }
+        } else {
+            // Some UPI apps return a bare status word (e.g., "SUCCESS" or "FAILURE")
+            params["status"] = cleaned
         }
 
-        val rawStatus = (params["status"] ?: "").uppercase(Locale.US)
-        val normalizedStatus = when {
-            rawStatus == "SUCCESS" -> "SUCCESS"
-            rawStatus == "SUBMITTED" || rawStatus == "PENDING" -> "SUBMITTED"
-            rawStatus == "FAILURE" || rawStatus == "FAILED" -> "FAILURE"
-            else -> "UNKNOWN"
+        val rawStatus = (params["status"] ?: params["txnstatus"] ?: "").uppercase(Locale.US)
+        val responseCode = (params["responsecode"] ?: params["respcode"] ?: "").trim()
+        val txnId = (params["txnid"] ?: "").trim().takeIf { !it.equals("null", ignoreCase = true) }.orEmpty()
+        val approvalRef = (params["approvalrefno"] ?: params["txnref"] ?: "")
+            .trim()
+            .takeIf { !it.equals("null", ignoreCase = true) }
+            .orEmpty()
+
+        val outcome = when {
+            rawStatus == "SUCCESS" || rawStatus == "SUCCEEDED" -> {
+                if (responseCode.isNotBlank() && responseCode != "00" && responseCode != "0") {
+                    UpiOutcomeStatus.FAILURE
+                } else {
+                    UpiOutcomeStatus.SUCCESS
+                }
+            }
+            rawStatus == "SUBMITTED" || rawStatus == "PENDING" || rawStatus == "IN_PROGRESS" -> UpiOutcomeStatus.PENDING
+            rawStatus == "FAILURE" || rawStatus == "FAILED" || rawStatus == "DECLINED" -> UpiOutcomeStatus.FAILURE
+            rawStatus.contains("CANCEL") || rawStatus == "ABORTED" -> UpiOutcomeStatus.CANCELLED
+            responseCode.isNotBlank() && responseCode != "00" && responseCode != "0" -> UpiOutcomeStatus.FAILURE
+            else -> UpiOutcomeStatus.UNKNOWN
+        }
+
+        val legacyStatus = when (outcome) {
+            UpiOutcomeStatus.SUCCESS -> "SUCCESS"
+            UpiOutcomeStatus.PENDING -> "SUBMITTED"
+            UpiOutcomeStatus.FAILURE -> "FAILURE"
+            UpiOutcomeStatus.CANCELLED -> "CANCELLED"
+            UpiOutcomeStatus.UNKNOWN -> "UNKNOWN"
         }
 
         return UpiPaymentResponse(
-            status = normalizedStatus,
-            txnId = params["txnid"].orEmpty(),
-            approvalRefNo = params["approvalrefno"] ?: params["txnref"].orEmpty(),
-            responseCode = params["responsecode"].orEmpty(),
-            rawResponse = cleaned
+            status = legacyStatus,
+            txnId = txnId,
+            approvalRefNo = approvalRef,
+            responseCode = responseCode,
+            rawResponse = cleaned,
+            outcomeStatus = outcome
         )
     }
 
     fun parseActivityResult(data: Intent?): UpiPaymentResponse {
-        val raw = data?.getStringExtra("response")
-            ?: data?.getStringExtra("Status")
+        return parseActivityResult(resultCode = Activity.RESULT_OK, data = data)
+    }
+
+    fun parseActivityResult(resultCode: Int, data: Intent?): UpiPaymentResponse {
+        val rawExtra = data?.getStringExtra("response")?.trim().orEmpty()
+        if (rawExtra.isNotBlank()) {
+            return parseUpiResponseString(rawExtra)
+        }
+
+        // Some UPI apps send individual intent extras instead of a combined "response" query string
+        val statusExtra = data?.getStringExtra("Status")
+            ?: data?.getStringExtra("status")
             ?: ""
-        return parseUpiResponseString(raw)
+        val txnIdExtra = data?.getStringExtra("txnId")
+            ?: data?.getStringExtra("txnid")
+            ?: ""
+        val approvalExtra = data?.getStringExtra("ApprovalRefNo")
+            ?: data?.getStringExtra("approvalRefNo")
+            ?: data?.getStringExtra("txnRef")
+            ?: ""
+        val respCodeExtra = data?.getStringExtra("responseCode")
+            ?: data?.getStringExtra("responsecode")
+            ?: ""
+
+        if (statusExtra.isNotBlank() || txnIdExtra.isNotBlank() || approvalExtra.isNotBlank() || respCodeExtra.isNotBlank()) {
+            val synthesized = buildList {
+                if (statusExtra.isNotBlank()) add("Status=$statusExtra")
+                if (txnIdExtra.isNotBlank()) add("txnId=$txnIdExtra")
+                if (approvalExtra.isNotBlank()) add("ApprovalRefNo=$approvalExtra")
+                if (respCodeExtra.isNotBlank()) add("responseCode=$respCodeExtra")
+            }.joinToString("&")
+            return parseUpiResponseString(synthesized)
+        }
+
+        if (resultCode == Activity.RESULT_CANCELED) {
+            return UpiPaymentResponse(
+                status = "CANCELLED",
+                txnId = "",
+                approvalRefNo = "",
+                responseCode = "",
+                rawResponse = "",
+                outcomeStatus = UpiOutcomeStatus.CANCELLED
+            )
+        }
+
+        return UpiPaymentResponse(
+            status = "UNKNOWN",
+            txnId = "",
+            approvalRefNo = "",
+            responseCode = "",
+            rawResponse = "",
+            outcomeStatus = UpiOutcomeStatus.UNKNOWN
+        )
     }
 
     private fun drawableToImageBitmap(drawable: Drawable?): ImageBitmap? {

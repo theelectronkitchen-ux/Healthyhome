@@ -809,6 +809,8 @@ data class CompanySettings(
     val upiId: String = CompanyDefaults.DEFAULT_UPI_ID,
     val upiPayeeName: String = CompanyDefaults.DEFAULT_UPI_PAYEE,
     val adminPhoneE164: String = CompanyDefaults.INITIAL_TESTING_ADMIN_PHONE_E164,
+    val upiQrImageUrl: String = "",
+    val upiQrStoragePath: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 

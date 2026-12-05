@@ -4,6 +4,7 @@ import com.example.data.auth.PhoneOtpValidator
 import com.example.data.model.AppWallpaper
 import com.example.data.model.CaregiverProfile
 import com.example.data.model.CompanyDefaults
+import com.example.data.model.CompanySettings
 import com.example.data.model.HealthcareCatalog
 import com.example.ui.screens.AccountRoleAccessGuard
 import com.example.data.model.PatientProfile
@@ -20,15 +21,21 @@ import com.example.data.model.DiscountEvalStatus
 import com.example.data.model.DiscountType
 import com.example.data.model.HealthcareService
 import com.example.data.model.PendingServiceImageDraft
+import com.example.data.model.ServiceBooking
 import com.example.data.model.ServiceImageConstraints
 import com.example.data.model.ServiceLifecycleStatus
 import com.example.data.model.ServicePricingEngine
 import com.example.data.model.ServicePricingModel
+import com.example.data.util.InvoicePdfFormatter
+import com.example.data.util.PaymentQrStorageHelper
 import com.example.data.util.ProfilePictureStorageHelper
 import com.example.data.util.ServiceImageStorageHelper
+import com.example.data.util.UpiOutcomeStatus
 import com.example.data.util.UpiPaymentHelper
 import com.example.ui.components.GreetingPeriod
 import com.example.ui.components.GreetingTimeHelper
+import com.example.ui.components.ServiceImagePrefetcher
+import com.example.ui.components.ServiceImageQuality
 import com.example.ui.components.WallpaperRotationLogic
 import com.example.ui.components.calculateAgeFromIsoDate
 import com.example.ui.components.matchesMobileQuery
@@ -560,5 +567,111 @@ class ExampleUnitTest {
         assertTrue(mapped.contains("Play Integrity"))
         assertTrue(mapped.contains("SHA-256"))
         assertTrue(mapped.contains("7B:5E:59:3C"))
+    }
+
+    @Test
+    fun invoicePdfFormatter_preservesHistoricalPricingAndNeverMarksUnverifiedAsPaid() {
+        val paidBooking = ServiceBooking(
+            id = "bk_101",
+            bookingCode = "HHH-BK-101001",
+            serviceName = "Home Nursing Care",
+            pricingModel = "DAILY",
+            unitPrice = 1200L,
+            quantity = 3L,
+            originalServiceAmount = 3600L,
+            discount = 360L,
+            discountCouponCode = "CARE10",
+            taxableAmount = 3240L,
+            gstApplicable = true,
+            gstRatePercent = 18.0,
+            gstAmount = 583L,
+            finalAmount = 3823L,
+            pricingVersion = 2L,
+            paymentMethod = "UPI",
+            paymentStatus = "PAID",
+            upiReference = "412345678901"
+        )
+
+        assertEquals("INV-HHH-BK-101001", InvoicePdfFormatter.buildInvoiceNumber(paidBooking))
+        assertEquals("HealthyHome_Invoice_HHH-BK-101001.pdf", InvoicePdfFormatter.buildInvoiceFileName(paidBooking))
+        assertTrue(InvoicePdfFormatter.isVerifiedPaid(paidBooking))
+        assertEquals("TAX INVOICE / RECEIPT", InvoicePdfFormatter.resolveInvoiceTitle(paidBooking))
+        assertEquals("PAID (VERIFIED)", InvoicePdfFormatter.resolvePaymentStatusDisplay(paidBooking.paymentStatus))
+
+        val snapshot = InvoicePdfFormatter.extractHistoricalPricing(paidBooking)
+        assertEquals(3600L, snapshot.originalServiceAmount)
+        assertEquals(360L, snapshot.discountAmount)
+        assertEquals(3240L, snapshot.taxableAmount)
+        assertTrue(snapshot.showGstRow)
+        assertEquals(583L, snapshot.gstAmount)
+        assertEquals(3823L, snapshot.finalPayableAmount)
+
+        // Pending verification and unpaid bookings MUST NEVER produce a Paid Tax Invoice
+        val pendingBooking = paidBooking.copy(paymentStatus = "PENDING_VERIFICATION")
+        assertFalse(InvoicePdfFormatter.isVerifiedPaid(pendingBooking))
+        assertEquals("PROFORMA INVOICE", InvoicePdfFormatter.resolveInvoiceTitle(pendingBooking))
+        assertEquals("PENDING VERIFICATION (NOT PAID)", InvoicePdfFormatter.resolvePaymentStatusDisplay(pendingBooking.paymentStatus))
+
+        val unpaidBooking = paidBooking.copy(paymentStatus = "UNPAID")
+        assertFalse(InvoicePdfFormatter.isVerifiedPaid(unpaidBooking))
+        assertEquals("PROFORMA INVOICE", InvoicePdfFormatter.resolveInvoiceTitle(unpaidBooking))
+        assertEquals("UNPAID", InvoicePdfFormatter.resolvePaymentStatusDisplay(unpaidBooking.paymentStatus))
+    }
+
+    @Test
+    fun upiPaymentHelper_validatesVpaSanitizesParamsAndParsesAllOutcomes() {
+        assertTrue(UpiPaymentHelper.isValidUpiVpa("8210540780@ybl"))
+        assertTrue(UpiPaymentHelper.isValidUpiVpa("healthy.home-care@okaxis"))
+        assertFalse(UpiPaymentHelper.isValidUpiVpa("invalid-vpa"))
+        assertFalse(UpiPaymentHelper.isValidUpiVpa(""))
+
+        val ref1 = UpiPaymentHelper.generateAttemptTransactionRef("HHH-BK-100001", timestampMs = 1700000001234L)
+        val ref2 = UpiPaymentHelper.generateAttemptTransactionRef("HHH-BK-100001", timestampMs = 1700000005678L)
+        assertNotEquals(ref1, ref2)
+        assertTrue(ref1.all { it.isLetterOrDigit() })
+        assertTrue(ref1.length <= 35)
+
+        assertEquals("Healthy Home Healthcare", UpiPaymentHelper.sanitizePayeeName("Healthy Home & Healthcare!"))
+        assertEquals("1500.00", UpiPaymentHelper.formatAmountInr(1500L))
+
+        val pending = UpiPaymentHelper.parseUpiResponseString("txnId=TXN99&Status=SUBMITTED&txnRef=HHHBK1")
+        assertEquals("SUBMITTED", pending.status)
+        assertEquals(UpiOutcomeStatus.PENDING, pending.outcomeStatus)
+
+        val failed = UpiPaymentHelper.parseUpiResponseString("txnId=TXN100&responseCode=ZM&Status=FAILURE")
+        assertEquals("FAILURE", failed.status)
+        assertEquals(UpiOutcomeStatus.FAILURE, failed.outcomeStatus)
+
+        val fakeSuccessWithBadCode = UpiPaymentHelper.parseUpiResponseString("txnId=TXN101&responseCode=U30&Status=SUCCESS")
+        assertEquals("FAILURE", fakeSuccessWithBadCode.status)
+        assertEquals(UpiOutcomeStatus.FAILURE, fakeSuccessWithBadCode.outcomeStatus)
+
+        val userCancelled = UpiPaymentHelper.parseUpiResponseString("Status=USER_CANCELLED")
+        assertEquals("CANCELLED", userCancelled.status)
+        assertEquals(UpiOutcomeStatus.CANCELLED, userCancelled.outcomeStatus)
+    }
+
+    @Test
+    fun serviceImagePrefetcher_separatesThumbnailAndFullCacheKeys() {
+        val url = "https://firebasestorage.googleapis.com/v0/b/demo/o/services%2Fsvc_1%2Fhero.webp?alt=media"
+        val thumbKey = ServiceImagePrefetcher.cacheKey(url, ServiceImageQuality.THUMBNAIL)
+        val fullKey = ServiceImagePrefetcher.cacheKey(url, ServiceImageQuality.FULL)
+        assertEquals(ServiceImagePrefetcher.thumbnailCacheKey(url), thumbKey)
+        assertNotEquals(thumbKey, fullKey)
+        assertTrue(thumbKey.endsWith("_thumb"))
+        assertTrue(fullKey.endsWith("_full"))
+    }
+
+    @Test
+    fun paymentQrStorageHelper_buildsAllowedStoragePathAndCompanySettingsDefaults() {
+        val path = PaymentQrStorageHelper.buildStoragePath(1700000000000L)
+        assertEquals("services/company_payment_qr/upi_qr_1700000000000.png", path)
+        assertTrue(PaymentQrStorageHelper.isValidQrStoragePath(path))
+        assertFalse(PaymentQrStorageHelper.isValidQrStoragePath("other/path.png"))
+
+        val defaults = CompanySettings()
+        assertEquals("", defaults.upiQrImageUrl)
+        assertEquals("", defaults.upiQrStoragePath)
+        assertEquals(CompanyDefaults.DEFAULT_UPI_ID, defaults.upiId)
     }
 }

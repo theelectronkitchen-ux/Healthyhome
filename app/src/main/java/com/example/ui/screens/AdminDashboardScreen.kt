@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
@@ -84,6 +85,7 @@ import com.example.data.model.UserDocument
 import com.example.data.model.effectiveAccountStatus
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
+import com.example.ui.components.AdminPaymentQrManagerCard
 import com.example.ui.components.AdminPhoneSecurityCard
 import com.example.ui.components.AppButtonShape
 import com.example.ui.components.AppCardShape
@@ -747,9 +749,23 @@ fun AdminDashboardScreen(
                                             Button(
                                                 onClick = { manageBooking = bk },
                                                 shape = AppButtonShape,
-                                                modifier = Modifier.weight(1f).height(46.dp)
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
                                             ) {
-                                                Text(s.t("Manage Booking", "बुकिंग प्रबंधित करें"))
+                                                Text(s.t("Manage Booking", "बुकिंग प्रबंधित करें"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { invoiceBooking = bk },
+                                                shape = AppButtonShape,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .testTag("admin_booking_invoice_btn_${bk.id}")
+                                            ) {
+                                                Icon(Icons.Default.ReceiptLong, contentDescription = "Download Invoice PDF", modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(s.t("Invoice", "इनवॉइस"), maxLines = 1)
                                             }
                                             if (bk.paymentScreenshotBase64.isNotBlank()) {
                                                 OutlinedButton(
@@ -757,7 +773,8 @@ fun AdminDashboardScreen(
                                                         previewImagePair = "UPI Screenshot (${bk.bookingCode})" to bk.paymentScreenshotBase64
                                                     },
                                                     shape = AppButtonShape,
-                                                    modifier = Modifier.height(46.dp)
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                    modifier = Modifier.height(48.dp)
                                                 ) {
                                                     Icon(Icons.Default.Visibility, contentDescription = "Screenshot", modifier = Modifier.size(18.dp))
                                                 }
@@ -1339,6 +1356,14 @@ fun AdminDashboardScreen(
                         item { OutlinedTextField(upiId, { upiId = it }, label = { Text("Official UPI ID") }, singleLine = true, shape = AppFieldShape, modifier = Modifier.fillMaxWidth().testTag("admin_upi_input")) }
                         item { OutlinedTextField(upiPayee, { upiPayee = it }, label = { Text("UPI Payee Name") }, singleLine = true, shape = AppFieldShape, modifier = Modifier.fillMaxWidth()) }
                         item {
+                            AdminPaymentQrManagerCard(
+                                companySettings = companySettings,
+                                isBusy = isBusy,
+                                onUploadQr = { uri -> viewModel.adminUploadPaymentQr(context, uri) },
+                                onRemoveQr = { viewModel.adminRemovePaymentQr() }
+                            )
+                        }
+                        item {
                             Card(
                                 onClick = { showServiceManagement = true },
                                 shape = AppCardShape,
@@ -1476,7 +1501,9 @@ fun AdminDashboardScreen(
                                             website = companySettings.website,
                                             upiId = upiId,
                                             upiPayeeName = upiPayee,
-                                            adminPhoneE164 = companySettings.adminPhoneE164
+                                            adminPhoneE164 = companySettings.adminPhoneE164,
+                                            upiQrImageUrl = companySettings.upiQrImageUrl,
+                                            upiQrStoragePath = companySettings.upiQrStoragePath
                                         )
                                     )
                                 },
@@ -1546,14 +1573,14 @@ fun AdminDashboardScreen(
             title = { Text("Manage ${bk.bookingCode}") },
             text = {
                 LazyColumn(modifier = Modifier.height(420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (bk.pricingVersion > 0L) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (bk.pricingVersion > 0L) {
                                     Text(
                                         text = "Locked Snapshot v${bk.pricingVersion} • ${bk.pricingModel} (₹${bk.unitPrice} × ${bk.quantity})",
                                         style = MaterialTheme.typography.labelMedium,
@@ -1565,12 +1592,24 @@ fun AdminDashboardScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    TextButton(
-                                        onClick = { invoiceBooking = bk },
-                                        contentPadding = PaddingValues(0.dp)
-                                    ) {
-                                        Text("View Full Invoice")
-                                    }
+                                } else {
+                                    Text(
+                                        text = "Historical Booking Amount: ₹${bk.finalAmount} (${bk.paymentStatus})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { invoiceBooking = bk },
+                                    shape = AppButtonShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_manage_booking_invoice_pdf_btn")
+                                ) {
+                                    Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("View / Download Invoice PDF")
                                 }
                             }
                         }
@@ -1852,12 +1891,13 @@ fun AdminDashboardScreen(
         )
     }
 
-    // Admin Booking Invoice Preview Dialog
+    // Admin Booking Invoice Preview & PDF Download Dialog
     invoiceBooking?.let { bk ->
         BookingInvoiceDialog(
             booking = bk,
             companySettings = companySettings,
-            onDismiss = { invoiceBooking = null }
+            onDismiss = { invoiceBooking = null },
+            onMessage = viewModel::showToast
         )
     }
 }
