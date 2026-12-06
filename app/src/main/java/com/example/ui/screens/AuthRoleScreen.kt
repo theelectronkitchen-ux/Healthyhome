@@ -40,6 +40,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,6 +86,7 @@ import com.example.i18n.appStrings
 import com.example.ui.components.BrandBottomWaveOverlay
 import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.ConfirmExitBackHandler
+import com.example.ui.components.GoogleGIcon
 import com.example.ui.components.LanguageTogglePill
 import com.example.ui.theme.BrandMagentaPink
 import com.example.ui.theme.BrandRoyalBlue
@@ -144,6 +146,7 @@ fun AuthRoleScreen(
 
     var isSendingOtp by remember { mutableStateOf(false) }
     var isVerifyingOtp by remember { mutableStateOf(false) }
+    var isGoogleSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
 
@@ -395,16 +398,16 @@ fun AuthRoleScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = s.t("Login with Mobile Number", "मोबाइल नंबर से लॉगिन करें"),
-                                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
-                                        fontWeight = FontWeight.Bold,
+                                        text = s.t("Login to Continue", "जारी रखने के लिए लॉगिन करें"),
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp),
+                                        fontWeight = FontWeight.ExtraBold,
                                         color = AuthCardTitleInk,
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
                                         text = s.t(
-                                            "Enter your mobile number to get OTP",
-                                            "OTP प्राप्त करने के लिए अपना मोबाइल नंबर दर्ज करें"
+                                            "Use your mobile number or Google account",
+                                            "अपना मोबाइल नंबर या Google खाता उपयोग करें"
                                         ),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = AuthCardSubtitleInk,
@@ -497,7 +500,7 @@ fun AuthRoleScreen(
                                 // Vibrant Royal Blue Pill "Get OTP" Button with Paper-Plane Icon
                                 Button(
                                     onClick = { dispatchOtp(isResend = false) },
-                                    enabled = !isSendingOtp && !isVerifyingOtp,
+                                    enabled = !isSendingOtp && !isVerifyingOtp && !isGoogleSigningIn,
                                     shape = RoundedCornerShape(50),
                                     contentPadding = PaddingValues(0.dp),
                                     colors = ButtonDefaults.buttonColors(
@@ -558,6 +561,98 @@ fun AuthRoleScreen(
                                                     color = Color.White
                                                 )
                                             }
+                                        }
+                                    }
+                                }
+
+                                // OR Divider
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.weight(1f),
+                                        color = Color(0xFFE2E8F0)
+                                    )
+                                    Text(
+                                        text = s.t("OR", "या"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AuthCardSubtitleInk
+                                    )
+                                    HorizontalDivider(
+                                        modifier = Modifier.weight(1f),
+                                        color = Color(0xFFE2E8F0)
+                                    )
+                                }
+
+                                // Continue with Google Pill Button (Firebase Google Auth)
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isGoogleSigningIn || isSendingOtp || isVerifyingOtp) return@OutlinedButton
+                                        errorMessage = null
+                                        isGoogleSigningIn = true
+                                        onGoogleSignInClicked(
+                                            context = context,
+                                            credentialManager = credentialManager,
+                                            onAuthSuccess = {
+                                                isGoogleSigningIn = false
+                                                onAuthSuccess()
+                                            },
+                                            onAuthError = { msg ->
+                                                isGoogleSigningIn = false
+                                                errorMessage = msg
+                                            },
+                                            scope = scope,
+                                            onAuthCancelled = { detail ->
+                                                isGoogleSigningIn = false
+                                                if (!detail.isNullOrBlank()) {
+                                                    errorMessage = detail
+                                                }
+                                            }
+                                        )
+                                    },
+                                    enabled = !isGoogleSigningIn && !isSendingOtp && !isVerifyingOtp,
+                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(1.25.dp, AuthInputBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color.White,
+                                        contentColor = AuthCardTitleInk
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("continue_with_google_button")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        if (isGoogleSigningIn) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                color = BrandRoyalBlue,
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(
+                                                text = s.signingIn,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = AuthCardTitleInk
+                                            )
+                                        } else {
+                                            GoogleGIcon(modifier = Modifier.size(22.dp))
+                                            Spacer(Modifier.width(12.dp))
+                                            Text(
+                                                text = s.continueWithGoogle,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = AuthCardTitleInk
+                                            )
                                         }
                                     }
                                 }

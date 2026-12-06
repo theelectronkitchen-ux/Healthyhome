@@ -188,6 +188,60 @@ class HealthyHomeViewModel(
         (if (isAdminUser) repository.observeServicePriceHistory(currentUserId) else flowOf(emptyList()))
             .toSafeList("service_price_history")
 
+    // Phase 3-12 Duty, Geofencing, Breaks, Corrections, Location Changes & Payroll streams
+    val nurseDutyAssignments: StateFlow<List<com.example.data.model.DutyAssignment>> =
+        repository.dutyPayroll.observeNurseDutyAssignments(currentUserId).toSafeList("nurse_duty_assignments")
+
+    val allDutyAssignments: StateFlow<List<com.example.data.model.DutyAssignment>> =
+        (if (isAdminUser) repository.dutyPayroll.observeAllDutyAssignments() else flowOf(emptyList()))
+            .toSafeList("all_duty_assignments")
+
+    val allAttendanceRecords: StateFlow<List<AttendanceRecord>> =
+        (if (isAdminUser) repository.dutyPayroll.observeAllAttendance() else flowOf(emptyList()))
+            .toSafeList("all_attendance")
+
+    val nurseGeofenceEvents: StateFlow<List<com.example.data.model.GeofenceEvent>> =
+        repository.dutyPayroll.observeNurseGeofenceEvents(currentUserId).toSafeList("nurse_geofence_events")
+
+    val allGeofenceEvents: StateFlow<List<com.example.data.model.GeofenceEvent>> =
+        (if (isAdminUser) repository.dutyPayroll.observeAllGeofenceEvents() else flowOf(emptyList()))
+            .toSafeList("all_geofence_events")
+
+    val nurseBreakRequests: StateFlow<List<com.example.data.model.DutyBreakRequest>> =
+        repository.dutyPayroll.observeNurseBreakRequests(currentUserId).toSafeList("nurse_break_requests")
+
+    val allBreakRequests: StateFlow<List<com.example.data.model.DutyBreakRequest>> =
+        (if (isAdminUser) repository.dutyPayroll.observeAllBreakRequests() else flowOf(emptyList()))
+            .toSafeList("all_break_requests")
+
+    val nurseAttendanceCorrections: StateFlow<List<com.example.data.model.AttendanceCorrection>> =
+        repository.dutyPayroll.observeNurseCorrections(currentUserId).toSafeList("nurse_corrections")
+
+    val allAttendanceCorrections: StateFlow<List<com.example.data.model.AttendanceCorrection>> =
+        (if (isAdminUser) repository.dutyPayroll.observeAllCorrections() else flowOf(emptyList()))
+            .toSafeList("all_corrections")
+
+    val patientLocationChanges: StateFlow<List<com.example.data.model.BookingLocationChangeRequest>> =
+        repository.dutyPayroll.observePatientLocationChanges(currentUserId).toSafeList("patient_location_changes")
+
+    val allLocationChanges: StateFlow<List<com.example.data.model.BookingLocationChangeRequest>> =
+        (if (isAdminUser) repository.dutyPayroll.observeAllLocationChanges() else flowOf(emptyList()))
+            .toSafeList("all_location_changes")
+
+    val nursePayrolls: StateFlow<List<com.example.data.model.PayrollRecord>> =
+        repository.dutyPayroll.observeNursePayrolls(currentUserId).toSafeList("nurse_payrolls")
+
+    val allPayrolls: StateFlow<List<com.example.data.model.PayrollRecord>> =
+        (if (isAdminUser) repository.dutyPayroll.observeAllPayrolls() else flowOf(emptyList()))
+            .toSafeList("all_payrolls")
+
+    val nurseSalaryPayments: StateFlow<List<com.example.data.model.SalaryPayment>> =
+        repository.dutyPayroll.observeNurseSalaryPayments(currentUserId).toSafeList("nurse_salary_payments")
+
+    val allSalaryPayments: StateFlow<List<com.example.data.model.SalaryPayment>> =
+        (if (isAdminUser) repository.dutyPayroll.observeAllSalaryPayments() else flowOf(emptyList()))
+            .toSafeList("all_salary_payments")
+
     fun clearToast() {
         _toastMessage.value = null
     }
@@ -520,6 +574,7 @@ class HealthyHomeViewModel(
         additionalInstructions: String,
         paymentMethod: String,
         estimatedServiceAmount: Int,
+        structuredLocation: com.example.data.model.StructuredServiceLocation? = null,
         onSuccess: (String) -> Unit
     ) {
         viewModelScope.launch {
@@ -527,7 +582,8 @@ class HealthyHomeViewModel(
             val res = repository.createBooking(
                 patient, serviceName, serviceAddress, mapsLink, startDate,
                 preferredShift, durationDays, medicalRequirements,
-                additionalInstructions, paymentMethod, estimatedServiceAmount
+                additionalInstructions, paymentMethod, estimatedServiceAmount,
+                structuredLocation
             )
             _busy.value = false
             res.onSuccess { code ->
@@ -1217,6 +1273,7 @@ class HealthyHomeViewModel(
         medicalRequirements: String,
         additionalInstructions: String,
         paymentMethod: String,
+        structuredLocation: com.example.data.model.StructuredServiceLocation? = null,
         onError: (String) -> Unit = {},
         onSuccess: (String) -> Unit
     ) {
@@ -1235,7 +1292,8 @@ class HealthyHomeViewModel(
                 preferredShift = preferredShift,
                 medicalRequirements = medicalRequirements,
                 additionalInstructions = additionalInstructions,
-                paymentMethod = paymentMethod
+                paymentMethod = paymentMethod,
+                structuredLocation = structuredLocation
             )
             _busy.value = false
             res.onSuccess { code ->
@@ -1279,6 +1337,409 @@ class HealthyHomeViewModel(
                 bookingCode = booking.bookingCode,
                 actionType = actionType
             )
+        }
+    }
+
+    // --- PHASE 3-12 ACTIONS ---
+
+    fun adminCreateDutyAssignment(
+        booking: ServiceBooking,
+        nurse: CaregiverProfile,
+        dutyType: String,
+        scheduledStartDateTime: String,
+        scheduledEndDateTime: String,
+        scheduledStartEpochMs: Long,
+        scheduledEndEpochMs: Long,
+        patientLat: Double?,
+        patientLng: Double?,
+        approvedAddress: String,
+        applicableDailyRateInr: Long,
+        applicableHalfDayRateInr: Long,
+        applicableOvertimeHourlyRateInr: Long,
+        adminNotes: String,
+        onDone: () -> Unit = {}
+    ) {
+        if (!isAdminUser) return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.adminCreateDutyAssignment(
+                booking = booking,
+                nurse = nurse,
+                dutyType = dutyType,
+                scheduledStartDateTime = scheduledStartDateTime,
+                scheduledEndDateTime = scheduledEndDateTime,
+                scheduledStartEpochMs = scheduledStartEpochMs,
+                scheduledEndEpochMs = scheduledEndEpochMs,
+                patientLat = patientLat,
+                patientLng = patientLng,
+                approvedAddress = approvedAddress,
+                applicableDailyRateInr = applicableDailyRateInr,
+                applicableHalfDayRateInr = applicableHalfDayRateInr,
+                applicableOvertimeHourlyRateInr = applicableOvertimeHourlyRateInr,
+                adminNotes = adminNotes
+            )
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Duty assigned to ${nurse.fullName} (${booking.bookingCode})"
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to create duty assignment"
+            }
+        }
+    }
+
+    fun nursePerformGpsCheckIn(
+        booking: ServiceBooking,
+        assignment: com.example.data.model.DutyAssignment?,
+        nurseLat: Double,
+        nurseLng: Double,
+        accuracyMeters: Double,
+        notes: String,
+        onSuccess: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.nurseGpsCheckIn(
+                booking = booking,
+                assignment = assignment,
+                nurse = caregiverProfile.value,
+                nurseLat = nurseLat,
+                nurseLng = nurseLng,
+                accuracyMeters = accuracyMeters,
+                notes = notes
+            )
+            _busy.value = false
+            res.onSuccess { attendanceId ->
+                _toastMessage.value = "Check-In verified within 100m geofence!"
+                onSuccess(attendanceId)
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Check-In failed"
+            }
+        }
+    }
+
+    fun nursePerformGpsCheckOut(
+        record: AttendanceRecord,
+        booking: ServiceBooking?,
+        assignment: com.example.data.model.DutyAssignment?,
+        nurseLat: Double?,
+        nurseLng: Double?,
+        accuracyMeters: Double,
+        isExceptionRequest: Boolean,
+        exceptionReason: String,
+        notes: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.nurseGpsCheckOut(
+                record = record,
+                booking = booking,
+                assignment = assignment,
+                nurseLat = nurseLat,
+                nurseLng = nurseLng,
+                accuracyMeters = accuracyMeters,
+                isExceptionRequest = isExceptionRequest,
+                exceptionReason = exceptionReason,
+                notes = notes
+            )
+            _busy.value = false
+            res.onSuccess { eval ->
+                _toastMessage.value = if (isExceptionRequest) {
+                    "Check-Out Exception submitted for Admin review."
+                } else {
+                    "Checked Out! Result: ${eval.dayType} (${eval.fullDaysCredit}F / ${eval.halfDaysCredit}H)"
+                }
+                onSuccess()
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Check-Out failed"
+            }
+        }
+    }
+
+    fun nurseSubmitBreakOrEmergency(
+        record: AttendanceRecord,
+        requestType: String,
+        reason: String,
+        requestedMinutes: Long,
+        lat: Double?,
+        lng: Double?,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.nurseRequestBreakOrEmergency(
+                record = record,
+                requestType = requestType,
+                reason = reason,
+                requestedMinutes = requestedMinutes,
+                lat = lat,
+                lng = lng
+            )
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = if (requestType == com.example.data.model.BreakRequestType.EMERGENCY_EXIT) {
+                    "Emergency Exit logged & Admin alerted."
+                } else {
+                    "Approved Break request sent to Admin."
+                }
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Request failed"
+            }
+        }
+    }
+
+    fun adminReviewBreakOrEmergency(
+        request: com.example.data.model.DutyBreakRequest,
+        approve: Boolean,
+        classification: String,
+        adminRemarks: String
+    ) {
+        if (!isAdminUser) return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.adminReviewBreakOrEmergency(request, approve, classification, adminRemarks)
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = if (approve) "Request approved" else "Request rejected"
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to update request"
+            }
+        }
+    }
+
+    fun nurseSubmitAttendanceCorrection(
+        bookingId: String,
+        bookingCode: String,
+        patientUid: String,
+        patientName: String,
+        shiftDate: String,
+        reason: String,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            val nurseName = caregiverProfile.value?.fullName ?: "Nurse"
+            val res = repository.dutyPayroll.nurseSubmitAttendanceCorrection(
+                bookingId = bookingId,
+                bookingCode = bookingCode,
+                patientUid = patientUid,
+                patientName = patientName,
+                nurseName = nurseName,
+                shiftDate = shiftDate,
+                reason = reason
+            )
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Attendance correction request sent to Admin (original record preserved)."
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to submit correction request"
+            }
+        }
+    }
+
+    fun adminReviewAttendanceCorrection(
+        correction: com.example.data.model.AttendanceCorrection,
+        approve: Boolean,
+        adminRemarks: String
+    ) {
+        if (!isAdminUser) return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.adminReviewAttendanceCorrection(correction, approve, adminRemarks)
+            _busy.value = false
+            res.onSuccess { _toastMessage.value = "Correction request updated" }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Update failed" }
+        }
+    }
+
+    fun adminAuditUpdateAttendance(
+        record: AttendanceRecord,
+        newDayType: String,
+        newFullDaysCredit: Long,
+        newHalfDaysCredit: Long,
+        overtimeApproved: Boolean,
+        approvedOvertimeMinutes: Long,
+        adminVerified: Boolean,
+        reason: String,
+        onDone: () -> Unit = {}
+    ) {
+        if (!isAdminUser) return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.adminAuditUpdateAttendance(
+                record, newDayType, newFullDaysCredit, newHalfDaysCredit,
+                overtimeApproved, approvedOvertimeMinutes, adminVerified, reason
+            )
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Attendance updated with audit log entry."
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to update attendance"
+            }
+        }
+    }
+
+    fun patientSubmitLocationChange(
+        booking: ServiceBooking,
+        newLocation: com.example.data.model.StructuredServiceLocation,
+        reason: String,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.patientSubmitLocationChange(booking, newLocation, reason)
+            _busy.value = false
+            res.onSuccess { appliedDirectly ->
+                _toastMessage.value = if (appliedDirectly) {
+                    "Service location updated and Admin notified."
+                } else {
+                    "Location change request sent to Admin for approval."
+                }
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to submit location change"
+            }
+        }
+    }
+
+    fun adminReviewLocationChange(
+        request: com.example.data.model.BookingLocationChangeRequest,
+        approve: Boolean,
+        adminRemarks: String
+    ) {
+        if (!isAdminUser) return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.adminReviewLocationChange(request, approve, adminRemarks)
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = if (approve) {
+                    "Location approved! Booking & Nurse 100m geofence updated."
+                } else {
+                    "Location change rejected."
+                }
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to review location change"
+            }
+        }
+    }
+
+    fun adminUpdateNurseSalaryRates(
+        nurse: CaregiverProfile,
+        dailyRate12Hour: Long,
+        dailyRate24Hour: Long,
+        halfDayRate: Long,
+        overtimeHourlyRate: Long,
+        reason: String,
+        onDone: () -> Unit = {}
+    ) {
+        if (!isAdminUser) return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.adminUpdateNurseSalaryRates(
+                nurse, dailyRate12Hour, dailyRate24Hour, halfDayRate, overtimeHourlyRate, reason
+            )
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Daily salary rates saved for ${nurse.fullName}."
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to save salary rates"
+            }
+        }
+    }
+
+    fun adminCalculateDraftPayroll(
+        nurse: CaregiverProfile,
+        periodMonth: String,
+        incentives: Long,
+        allowances: Long,
+        deductions: Long,
+        adminNotes: String,
+        onDone: () -> Unit = {}
+    ) {
+        if (!isAdminUser) return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.adminCalculateDraftPayroll(
+                nurse = nurse,
+                periodMonth = periodMonth,
+                attendanceRecords = allAttendanceRecords.value,
+                incentives = incentives,
+                allowances = allowances,
+                deductions = deductions,
+                adminNotes = adminNotes
+            )
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Draft payroll calculated for ${nurse.fullName} ($periodMonth)."
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Payroll calculation failed"
+            }
+        }
+    }
+
+    fun adminApproveAndLockPayroll(payroll: com.example.data.model.PayrollRecord, notes: String) {
+        if (!isAdminUser) return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.adminApproveAndLockPayroll(payroll, notes)
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Payroll approved & locked (Status: APPROVED, not Paid yet)."
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to approve payroll"
+            }
+        }
+    }
+
+    fun adminPostLockPayrollAdjustment(
+        payroll: com.example.data.model.PayrollRecord,
+        deltaAmount: Long,
+        reason: String,
+        onDone: () -> Unit = {}
+    ) {
+        if (!isAdminUser) return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.adminPostLockPayrollAdjustment(payroll, deltaAmount, reason)
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Audited post-lock adjustment applied."
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Adjustment failed"
+            }
+        }
+    }
+
+    fun adminRecordManualSalaryPayment(
+        payroll: com.example.data.model.PayrollRecord,
+        amount: Long,
+        paymentMethod: String,
+        paymentDate: String,
+        utrReference: String,
+        remarks: String,
+        onDone: () -> Unit = {}
+    ) {
+        if (!isAdminUser) return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repository.dutyPayroll.adminRecordManualSalaryPayment(
+                payroll, amount, paymentMethod, paymentDate, utrReference, remarks
+            )
+            _busy.value = false
+            res.onSuccess {
+                _toastMessage.value = "Manual salary payment of ₹$amount recorded."
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to record payment"
+            }
         }
     }
 }

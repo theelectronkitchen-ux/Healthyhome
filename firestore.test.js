@@ -963,5 +963,200 @@ test("Phone OTP Admin access, Admin phone linking, and Phone-only Patient regist
   );
 });
 
+test("Duty assignments, 100m geofence events, breaks, corrections, location changes, payroll, and FCM tokens obey zero-trust rules", async () => {
+  const patientDb = testEnv.authenticatedContext(PATIENT_UID).firestore();
+  const otherPatientDb = testEnv.authenticatedContext(OTHER_PATIENT_UID).firestore();
+  const nurseDb = testEnv.authenticatedContext(NURSE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const now = pastDate(5000);
+
+  // 1. Duty assignment: Nurse/Patient CANNOT create; Admin CAN create; Nurse & Patient CAN read their own
+  const validDuty = {
+    bookingId: "bk_duty_01",
+    bookingCode: "HHH-BK-900001",
+    nurseUid: NURSE_UID,
+    nurseName: "Priya Kumari",
+    patientUid: PATIENT_UID,
+    patientName: "Ramesh Kumar",
+    approvedServiceAddress: "House 12, Kanke Road, Ranchi",
+    patientLatitude: 23.4012,
+    patientLongitude: 85.3214,
+    scheduledStartDateTime: "2026-12-06 08:00",
+    scheduledEndDateTime: "2026-12-06 20:00",
+    dutyType: "12_HOURS",
+    applicableDailyRateInr: 1200,
+    assignmentStatus: "ASSIGNED",
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await assertFails(nurseDb.collection("duty_assignments").doc("da_01").set(validDuty));
+  await assertFails(patientDb.collection("duty_assignments").doc("da_01").set(validDuty));
+  await assertSucceeds(adminDb.collection("duty_assignments").doc("da_01").set(validDuty));
+  await assertSucceeds(nurseDb.collection("duty_assignments").where("nurseUid", "==", NURSE_UID).get());
+  await assertSucceeds(patientDb.collection("duty_assignments").where("patientUid", "==", PATIENT_UID).get());
+  await assertFails(otherPatientDb.collection("duty_assignments").doc("da_01").get());
+
+  // 2. Geofence events: Nurse CAN create own append-only event; CANNOT update or delete
+  const validGeo = {
+    attendanceId: "att_01",
+    dutyAssignmentId: "da_01",
+    bookingId: "bk_duty_01",
+    nurseUid: NURSE_UID,
+    nurseName: "Priya Kumari",
+    eventType: "CHECK_IN",
+    distanceMeters: 22.5,
+    createdAt: now,
+  };
+  await assertSucceeds(nurseDb.collection("geofence_events").doc("geo_01").set(validGeo));
+  await assertFails(
+    nurseDb.collection("geofence_events").doc("geo_01").update({ distanceMeters: 5.0 })
+  );
+  await assertFails(nurseDb.collection("geofence_events").doc("geo_01").delete());
+  await assertFails(patientDb.collection("geofence_events").doc("geo_01").get());
+  await assertSucceeds(adminDb.collection("geofence_events").get());
+
+  // 3. Duty break / emergency exit: Nurse creates PENDING only; Admin approves
+  await assertFails(
+    nurseDb.collection("duty_break_requests").doc("brk_bad").set({
+      attendanceId: "att_01",
+      bookingId: "bk_duty_01",
+      nurseUid: NURSE_UID,
+      requestType: "APPROVED_BREAK",
+      reason: "Lunch break",
+      status: "APPROVED",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    nurseDb.collection("duty_break_requests").doc("brk_01").set({
+      attendanceId: "att_01",
+      bookingId: "bk_duty_01",
+      nurseUid: NURSE_UID,
+      requestType: "APPROVED_BREAK",
+      reason: "Medicine pickup",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    nurseDb.collection("duty_break_requests").doc("brk_01").update({
+      status: "APPROVED",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("duty_break_requests").doc("brk_01").update({
+      status: "APPROVED",
+      adminRemarks: "Approved for 30 mins",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 4. Attendance correction: Nurse creates PENDING only; Admin resolves
+  await assertSucceeds(
+    nurseDb.collection("attendance_corrections").doc("corr_01").set({
+      attendanceId: "att_01",
+      nurseUid: NURSE_UID,
+      requestedStatus: "FULL_DAY",
+      reason: "GPS dropped briefly inside lift",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    nurseDb.collection("attendance_corrections").doc("corr_01").update({
+      status: "APPROVED",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("attendance_corrections").doc("corr_01").update({
+      status: "APPROVED",
+      adminRemarks: "Verified with patient family",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 5. Booking location change: Patient creates PENDING (assigned) or APPLIED_DIRECT (unassigned); cannot self-APPROVE
+  await assertFails(
+    patientDb.collection("booking_location_changes").doc("loc_bad").set({
+      bookingId: "bk_duty_01",
+      patientUid: PATIENT_UID,
+      nurseAssignedAtRequest: true,
+      requestedAddress: "New House 44, Morabadi",
+      status: "APPROVED",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    patientDb.collection("booking_location_changes").doc("loc_01").set({
+      bookingId: "bk_duty_01",
+      patientUid: PATIENT_UID,
+      nurseAssignedAtRequest: true,
+      requestedAddress: "New House 44, Morabadi, Ranchi",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(otherPatientDb.collection("booking_location_changes").doc("loc_01").get());
+  await assertSucceeds(
+    adminDb.collection("booking_location_changes").doc("loc_01").update({
+      status: "APPROVED",
+      adminRemarks: "Geofence updated and nurse notified",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 6. Payroll & salary payments: Admin-only write; Nurse reads own; Patient denied
+  const validPayroll = {
+    nurseUid: NURSE_UID,
+    nurseName: "Priya Kumari",
+    periodMonth: "2026-12",
+    netPayableInr: 18000,
+    status: "APPROVED",
+    createdAt: now,
+    updatedAt: now,
+  };
+  await assertFails(nurseDb.collection("payroll_records").doc("pay_01").set(validPayroll));
+  await assertSucceeds(adminDb.collection("payroll_records").doc("pay_01").set(validPayroll));
+  await assertSucceeds(nurseDb.collection("payroll_records").where("nurseUid", "==", NURSE_UID).get());
+  await assertFails(patientDb.collection("payroll_records").doc("pay_01").get());
+  await assertFails(
+    nurseDb.collection("payroll_records").doc("pay_01").update({ netPayableInr: 99999 })
+  );
+
+  const validSalaryPmt = {
+    payrollId: "pay_01",
+    nurseUid: NURSE_UID,
+    amountInr: 18000,
+    paymentMode: "BANK_TRANSFER",
+    createdAt: now,
+  };
+  await assertFails(nurseDb.collection("salary_payments").doc("sp_01").set(validSalaryPmt));
+  await assertSucceeds(adminDb.collection("salary_payments").doc("sp_01").set(validSalaryPmt));
+  await assertSucceeds(nurseDb.collection("salary_payments").where("nurseUid", "==", NURSE_UID).get());
+
+  // 7. Device FCM tokens: Owner-only CRUD
+  await assertSucceeds(
+    nurseDb.collection("device_tokens").doc(NURSE_UID).set({
+      userId: NURSE_UID,
+      token: "fcm_token_sample_1234567890",
+      updatedAt: now,
+    })
+  );
+  await assertFails(patientDb.collection("device_tokens").doc(NURSE_UID).get());
+  await assertSucceeds(adminDb.collection("device_tokens").doc(NURSE_UID).get());
+});
+
+
 
 

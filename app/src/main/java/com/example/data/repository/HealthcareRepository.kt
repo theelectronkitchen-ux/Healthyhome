@@ -56,6 +56,7 @@ class HealthcareRepository(
     private val cachedBookingDao: CachedBookingDao,
     private val auth: FirebaseAuth = Firebase.auth
 ) {
+    val dutyPayroll: DutyPayrollRepository = DutyPayrollRepository(db, auth)
     private val estimate = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
 
     private fun requireUid(): String =
@@ -1134,7 +1135,8 @@ class HealthcareRepository(
         medicalRequirements: String,
         additionalInstructions: String,
         paymentMethod: String,
-        estimatedServiceAmount: Int
+        estimatedServiceAmount: Int,
+        structuredLocation: com.example.data.model.StructuredServiceLocation? = null
     ): Result<String> {
         var path = "bookings"
         return try {
@@ -1153,9 +1155,20 @@ class HealthcareRepository(
                 "patientMobile" to patientProfile.mobile.take(15),
                 "serviceName" to serviceName.take(100),
                 "serviceAddress" to serviceAddress.trim().take(500),
+                "houseNo" to structuredLocation?.houseNo?.take(80)?.takeIf { it.isNotEmpty() },
+                "street" to structuredLocation?.street?.take(120)?.takeIf { it.isNotEmpty() },
+                "area" to structuredLocation?.area?.take(120)?.takeIf { it.isNotEmpty() },
+                "landmark" to structuredLocation?.landmark?.take(120)?.takeIf { it.isNotEmpty() },
+                "city" to structuredLocation?.city?.take(80)?.takeIf { it.isNotEmpty() },
+                "pinCode" to structuredLocation?.pinCode?.take(10)?.takeIf { it.isNotEmpty() },
+                "locationSource" to structuredLocation?.locationSource?.take(20)?.takeIf { it.isNotEmpty() },
+                "latitude" to structuredLocation?.latitude,
+                "longitude" to structuredLocation?.longitude,
+                "locationVerified" to (structuredLocation?.hasCoordinates() == true),
                 "mapsLink" to mapsLink.trim().take(400).takeIf { it.isNotEmpty() },
                 "startDate" to startDate.trim().take(40),
                 "preferredShift" to preferredShift.trim().take(60),
+                "dutyType" to if (preferredShift.contains("24", ignoreCase = true)) "24_HOURS" else "12_HOURS",
                 "durationDays" to safeDays.toLong(),
                 "medicalRequirements" to medicalRequirements.trim().take(600).takeIf { it.isNotEmpty() },
                 "additionalInstructions" to additionalInstructions.trim().take(600).takeIf { it.isNotEmpty() },
@@ -2436,7 +2449,8 @@ class HealthcareRepository(
         preferredShift: String,
         medicalRequirements: String,
         additionalInstructions: String,
-        paymentMethod: String
+        paymentMethod: String,
+        structuredLocation: com.example.data.model.StructuredServiceLocation? = null
     ): Result<String> {
         var path = "bookings"
         return try {
@@ -2470,9 +2484,20 @@ class HealthcareRepository(
                 "patientMobile" to patientProfile.mobile.take(15),
                 "serviceName" to quote.serviceName.take(100),
                 "serviceAddress" to serviceAddress.trim().take(500),
+                "houseNo" to structuredLocation?.houseNo?.take(80)?.takeIf { it.isNotEmpty() },
+                "street" to structuredLocation?.street?.take(120)?.takeIf { it.isNotEmpty() },
+                "area" to structuredLocation?.area?.take(120)?.takeIf { it.isNotEmpty() },
+                "landmark" to structuredLocation?.landmark?.take(120)?.takeIf { it.isNotEmpty() },
+                "city" to structuredLocation?.city?.take(80)?.takeIf { it.isNotEmpty() },
+                "pinCode" to structuredLocation?.pinCode?.take(10)?.takeIf { it.isNotEmpty() },
+                "locationSource" to structuredLocation?.locationSource?.take(20)?.takeIf { it.isNotEmpty() },
+                "latitude" to structuredLocation?.latitude,
+                "longitude" to structuredLocation?.longitude,
+                "locationVerified" to (structuredLocation?.hasCoordinates() == true),
                 "mapsLink" to mapsLink.trim().take(400).takeIf { it.isNotEmpty() },
                 "startDate" to startDate.trim().take(40),
                 "preferredShift" to preferredShift.trim().take(60),
+                "dutyType" to if (preferredShift.contains("24", ignoreCase = true)) "24_HOURS" else "12_HOURS",
                 "durationDays" to quote.effectiveDurationDays.coerceIn(1L, 365L),
                 "medicalRequirements" to medicalRequirements.trim().take(600).takeIf { it.isNotEmpty() },
                 "additionalInstructions" to additionalInstructions.trim().take(600).takeIf { it.isNotEmpty() },

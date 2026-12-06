@@ -81,6 +81,7 @@ import com.example.data.model.UserDocument
 import com.example.data.util.DeviceMediaHelper
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
+import com.example.ui.components.AccountSecurityLinkingCard
 import com.example.ui.components.AppButtonShape
 import com.example.ui.components.AppearanceSettingsCard
 import com.example.ui.components.Base64ImagePreviewDialog
@@ -119,6 +120,12 @@ fun NurseDashboardScreen(
     val caregiver by viewModel.caregiverProfile.collectAsStateWithLifecycle()
     val assignedBookings by viewModel.nurseBookings.collectAsStateWithLifecycle()
     val attendance by viewModel.nurseAttendance.collectAsStateWithLifecycle()
+    val nurseDutyAssignments by viewModel.nurseDutyAssignments.collectAsStateWithLifecycle()
+    val nurseGeofenceEvents by viewModel.nurseGeofenceEvents.collectAsStateWithLifecycle()
+    val nurseBreakRequests by viewModel.nurseBreakRequests.collectAsStateWithLifecycle()
+    val nurseAttendanceCorrections by viewModel.nurseAttendanceCorrections.collectAsStateWithLifecycle()
+    val nursePayrolls by viewModel.nursePayrolls.collectAsStateWithLifecycle()
+    val isBusy by viewModel.busy.collectAsStateWithLifecycle()
     val documents by viewModel.myDocuments.collectAsStateWithLifecycle()
     val notifications by viewModel.myNotifications.collectAsStateWithLifecycle()
     val companySettings by viewModel.companySettings.collectAsStateWithLifecycle()
@@ -512,12 +519,13 @@ fun NurseDashboardScreen(
 
                 items(assignedBookings, key = { it.id }) { bk ->
                     val activeShift = attendance.firstOrNull { it.bookingId == bk.id && it.attendanceStatus == "CHECKED_IN" }
+                    val matchingAssignment = nurseDutyAssignments.firstOrNull { it.bookingId == bk.id && it.assignmentStatus != "CANCELLED" }
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("${bk.serviceName} • ${bk.bookingCode}", style = MaterialTheme.typography.titleMedium)
@@ -531,55 +539,39 @@ fun NurseDashboardScreen(
                                 Text("${s.t("Care Notes", "देखभाल निर्देश")}: ${bk.medicalRequirements}", style = MaterialTheme.typography.bodySmall)
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (bk.status == "CONFIRMED") {
-                                    Button(onClick = { viewModel.startDuty(bk) }, shape = AppButtonShape, modifier = Modifier.weight(1f).height(46.dp)) {
-                                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(s.t("Start Duty", "ड्यूटी शुरू करें"))
-                                    }
+                            if (bk.status == "CONFIRMED") {
+                                Button(
+                                    onClick = { viewModel.startDuty(bk) },
+                                    shape = AppButtonShape,
+                                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(s.t("Start Duty", "ड्यूटी शुरू करें"))
                                 }
-                                if (bk.status in setOf("CONFIRMED", "IN_PROGRESS")) {
-                                    if (activeShift == null) {
-                                        FilledTonalButton(
-                                            onClick = { viewModel.checkIn(bk, "Shift started on time") },
-                                            shape = AppButtonShape,
-                                            modifier = Modifier.weight(1f).height(46.dp)
-                                        ) {
-                                            Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(s.t("Check In", "चेक-इन"))
-                                        }
-                                    } else {
-                                        Button(
-                                            onClick = { viewModel.checkOut(activeShift.id, "Shift completed") },
-                                            shape = AppButtonShape,
-                                            modifier = Modifier.weight(1f).height(46.dp)
-                                        ) {
-                                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(s.t("Check Out", "चेक-आउट"))
-                                        }
-                                    }
-                                }
+                            }
+                            if (bk.status in setOf("CONFIRMED", "IN_PROGRESS", "ASSIGNED")) {
+                                NurseActiveDutyGeofenceCard(
+                                    booking = bk,
+                                    assignment = matchingAssignment,
+                                    activeAttendance = activeShift,
+                                    breakRequests = nurseBreakRequests,
+                                    viewModel = viewModel,
+                                    isBusy = isBusy
+                                )
                             }
                         }
                     }
                 }
 
-                if (attendance.isNotEmpty()) {
-                    item { SectionHeader(Icons.Default.Schedule, s.t("Attendance Log", "उपस्थिति लॉग")) }
-                    items(attendance, key = { it.id }) { a ->
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column {
-                                    Text("${a.shiftDate} • ${a.patientName}", style = MaterialTheme.typography.titleSmall)
-                                    Text("In: ${a.checkInTime}  ${if (a.checkOutTime.isNotBlank()) "• Out: ${a.checkOutTime}" else ""}", style = MaterialTheme.typography.bodySmall)
-                                }
-                                StatusBadge(a.attendanceStatus)
-                            }
-                        }
-                    }
+                item {
+                    NurseMyAttendanceSection(
+                        attendance = attendance,
+                        geofenceEvents = nurseGeofenceEvents,
+                        breakRequests = nurseBreakRequests,
+                        corrections = nurseAttendanceCorrections,
+                        viewModel = viewModel
+                    )
                 }
             }
 
@@ -702,6 +694,19 @@ fun NurseDashboardScreen(
                             }
                         }
                     }
+                }
+                item {
+                    NurseSalarySlipsSection(
+                        caregiver = profile,
+                        payrolls = nursePayrolls,
+                        companySettings = companySettings,
+                        onMessage = { viewModel.showToast(it) }
+                    )
+                }
+                item {
+                    AccountSecurityLinkingCard(
+                        onMessage = { viewModel.showToast(it) }
+                    )
                 }
                 item {
                     AppearanceSettingsCard()

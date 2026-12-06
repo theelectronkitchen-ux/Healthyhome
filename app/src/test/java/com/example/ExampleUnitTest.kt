@@ -2,9 +2,11 @@ package com.example
 
 import com.example.data.auth.PhoneOtpValidator
 import com.example.data.model.AppWallpaper
+import com.example.data.model.AttendanceRecord
 import com.example.data.model.CaregiverProfile
 import com.example.data.model.CompanyDefaults
 import com.example.data.model.CompanySettings
+import com.example.data.model.DutyShiftType
 import com.example.data.model.HealthcareCatalog
 import com.example.ui.screens.AccountRoleAccessGuard
 import com.example.data.model.PatientProfile
@@ -26,6 +28,7 @@ import com.example.data.model.ServiceImageConstraints
 import com.example.data.model.ServiceLifecycleStatus
 import com.example.data.model.ServicePricingEngine
 import com.example.data.model.ServicePricingModel
+import com.example.data.util.DutyAttendancePolicyEngine
 import com.example.data.util.InvoicePdfFormatter
 import com.example.data.util.PaymentQrStorageHelper
 import com.example.data.util.ProfilePictureStorageHelper
@@ -689,5 +692,244 @@ class ExampleUnitTest {
         assertTrue(UpiPaymentHelper.validatePaymentProofInput("UPI", "123", hasScreenshot = false) != null)
         // Cash with empty UTR/screenshot -> valid
         assertEquals(null, UpiPaymentHelper.validatePaymentProofInput("CASH", "", hasScreenshot = false))
+    }
+
+    @Test
+    fun gdaProfession_isPresentAlongsideLegacyGdsForBackwardCompatibility() {
+        assertTrue(HealthcareCatalog.nurseProfessions.contains("GDA – Ground Duty Assistant"))
+        assertTrue(HealthcareCatalog.nurseProfessions.contains("GDS (Ground Duty Staff)"))
+        assertTrue(HealthcareCatalog.nurseProfessions.contains("ANM"))
+        assertTrue(HealthcareCatalog.nurseProfessions.contains("GNM"))
+    }
+
+    @Test
+    fun geofence100m_enforcesRadiusAndNeverClassifiesUnknownLocationAsConfirmedExit() {
+        val patientLat = 23.401200
+        val patientLng = 85.321400
+
+        // Same point -> 0m -> INSIDE
+        val inside0 = DutyAttendancePolicyEngine.evaluateGeofence(patientLat, patientLng, patientLat, patientLng)
+        assertEquals(DutyAttendancePolicyEngine.GeofenceStatus.INSIDE, inside0.status)
+        assertTrue(inside0.isInside)
+        assertFalse(inside0.isConfirmedOutside)
+
+        // ~50m north (~0.00045 deg lat) -> INSIDE 100m
+        val inside50 = DutyAttendancePolicyEngine.evaluateGeofence(patientLat + 0.00045, patientLng, patientLat, patientLng)
+        assertEquals(DutyAttendancePolicyEngine.GeofenceStatus.INSIDE, inside50.status)
+        assertTrue((inside50.distanceMeters ?: 999.0) < 100.0)
+
+        // ~180m north (~0.00162 deg lat) -> OUTSIDE 100m
+        val outside180 = DutyAttendancePolicyEngine.evaluateGeofence(patientLat + 0.00162, patientLng, patientLat, patientLng)
+        assertEquals(DutyAttendancePolicyEngine.GeofenceStatus.OUTSIDE, outside180.status)
+        assertTrue(outside180.isConfirmedOutside)
+
+        // Unknown / null nurse coordinates -> UNKNOWN_LOCATION (MUST NEVER be confirmed exit)
+        val unknownNurse = DutyAttendancePolicyEngine.evaluateGeofence(null, null, patientLat, patientLng)
+        assertEquals(DutyAttendancePolicyEngine.GeofenceStatus.UNKNOWN_LOCATION, unknownNurse.status)
+        assertFalse(unknownNurse.isConfirmedOutside)
+
+        // Unknown / null patient coordinates -> UNKNOWN_LOCATION
+        val unknownPatient = DutyAttendancePolicyEngine.evaluateGeofence(patientLat, patientLng, null, null)
+        assertEquals(DutyAttendancePolicyEngine.GeofenceStatus.UNKNOWN_LOCATION, unknownPatient.status)
+        assertFalse(unknownPatient.isConfirmedOutside)
+    }
+
+    @Test
+    fun twelveHourDutyPolicy_enforcesSixHourMinimumCombined15MinGraceAndNoEarlyOffset() {
+        val min = 60_000L
+        val hr = 60L * min
+        val schedStart = 1_765_008_000_000L // Base 08:00
+        val schedEnd = schedStart + 12 * hr  // 20:00
+
+        // < 6 hours (5h 59m) -> ABSENT
+        val absent = DutyAttendancePolicyEngine.evaluate12HourDuty(schedStart, schedEnd, schedStart, schedStart + 359 * min)
+        assertEquals("ABSENT", absent.dayType)
+        assertEquals(0L, absent.fullDaysCredit)
+        assertEquals(0L, absent.halfDaysCredit)
+
+        // Exactly 6 hours -> HALF_DAY
+        val sixHours = DutyAttendancePolicyEngine.evaluate12HourDuty(schedStart, schedEnd, schedStart, schedStart + 360 * min)
+        assertEquals("HALF_DAY", sixHours.dayType)
+        assertEquals(1L, sixHours.halfDaysCredit)
+
+        // 10 min late + 5 min early = 15 min combined grace, elapsed 11h 45m (705m) -> FULL_DAY
+        val withinCombinedGrace = DutyAttendancePolicyEngine.evaluate12HourDuty(
+            schedStart, schedEnd,
+            schedStart + 10 * min,
+            schedEnd - 5 * min
+        )
+        assertEquals("FULL_DAY", withinCombinedGrace.dayType)
+        assertEquals(15L, withinCombinedGrace.combinedGraceUsedMinutes)
+        assertEquals(1L, withinCombinedGrace.fullDaysCredit)
+
+        // 10 min late + 6 min early = 16 min combined grace -> HALF_DAY
+        val exceededCombinedGrace = DutyAttendancePolicyEngine.evaluate12HourDuty(
+            schedStart, schedEnd,
+            schedStart + 10 * min,
+            schedEnd - 6 * min
+        )
+        assertEquals("HALF_DAY", exceededCombinedGrace.dayType)
+        assertEquals(16L, exceededCombinedGrace.combinedGraceUsedMinutes)
+        assertEquals(1L, exceededCombinedGrace.halfDaysCredit)
+
+        // Early arrival by 20 min + early checkout by 20 min (elapsed = 12h 0m) -> MUST NOT offset -> HALF_DAY!
+        val earlyArrivalNoOffset = DutyAttendancePolicyEngine.evaluate12HourDuty(
+            schedStart, schedEnd,
+            schedStart - 20 * min,
+            schedEnd - 20 * min
+        )
+        assertEquals("HALF_DAY", earlyArrivalNoOffset.dayType)
+        assertEquals(0L, earlyArrivalNoOffset.lateArrivalMinutes)
+        assertEquals(20L, earlyArrivalNoOffset.earlyCheckoutMinutes)
+        assertEquals(1L, earlyArrivalNoOffset.halfDaysCredit)
+    }
+
+    @Test
+    fun twentyFourHourContinuousDutyPolicy_handlesMultiDayWithoutMidnightSplitOrGrace() {
+        val min = 60_000L
+        val hr = 60L * min
+        val start = 1_765_008_000_000L // e.g., Dec 6, 08:00 AM
+
+        // 10 hours (<12h) -> ABSENT + flagged for Admin review
+        val tenH = DutyAttendancePolicyEngine.evaluate24HourContinuousDuty(start, start + 10 * hr)
+        assertEquals("ABSENT", tenH.dayType)
+        assertTrue(tenH.reviewFlagged)
+        assertEquals(0L, tenH.fullDaysCredit)
+        assertEquals(0L, tenH.halfDaysCredit)
+
+        // 12 hours -> 0 Full + 1 Half
+        val twelveH = DutyAttendancePolicyEngine.evaluate24HourContinuousDuty(start, start + 12 * hr)
+        assertEquals("HALF_DAY", twelveH.dayType)
+        assertEquals(0L, twelveH.fullDaysCredit)
+        assertEquals(1L, twelveH.halfDaysCredit)
+
+        // 23h 59m -> 0 Full + 1 Half (NO 15-min grace rule for 24h duty)
+        val almost24 = DutyAttendancePolicyEngine.evaluate24HourContinuousDuty(start, start + (24 * 60 - 1) * min)
+        assertEquals("HALF_DAY", almost24.dayType)
+        assertEquals(0L, almost24.fullDaysCredit)
+        assertEquals(1L, almost24.halfDaysCredit)
+
+        // 24 hours -> 1 Full + 0 Half
+        val exact24 = DutyAttendancePolicyEngine.evaluate24HourContinuousDuty(start, start + 24 * hr)
+        assertEquals("FULL_DAY", exact24.dayType)
+        assertEquals(1L, exact24.fullDaysCredit)
+        assertEquals(0L, exact24.halfDaysCredit)
+
+        // 36 hours -> 1 Full + 1 Half
+        val hours36 = DutyAttendancePolicyEngine.evaluate24HourContinuousDuty(start, start + 36 * hr)
+        assertEquals("FULL_DAY", hours36.dayType)
+        assertEquals(1L, hours36.fullDaysCredit)
+        assertEquals(1L, hours36.halfDaysCredit)
+
+        // 48 hours -> 2 Full + 0 Half
+        val hours48 = DutyAttendancePolicyEngine.evaluate24HourContinuousDuty(start, start + 48 * hr)
+        assertEquals(2L, hours48.fullDaysCredit)
+        assertEquals(0L, hours48.halfDaysCredit)
+
+        // 96 hours (Dec 6 8AM -> Dec 10 8AM) -> 4 Full Days continuously
+        val hours96 = DutyAttendancePolicyEngine.evaluate24HourContinuousDuty(start, start + 96 * hr)
+        assertEquals("FULL_DAY", hours96.dayType)
+        assertEquals(4L, hours96.fullDaysCredit)
+        assertEquals(0L, hours96.halfDaysCredit)
+    }
+
+    @Test
+    fun monthlyPayrollEngine_preservesHistoricalRatesDeduplicatesDutiesAndSeparatesApprovalFromPayment() {
+        // Nurse rate was updated later to ₹1500/₹2500, but older record retains ₹1000/₹2000
+        val nurseWithUpdatedRate = CaregiverProfile(
+            userId = "nurse_1",
+            dailyRate12Hour = 1500L,
+            dailyRate24Hour = 2500L,
+            halfDayRate = 750L,
+            overtimeHourlyRate = 200L
+        )
+        // Unconfigured nurse MUST have 0 rates (no hardcoded default salaries)
+        val unconfiguredRates = DutyAttendancePolicyEngine.resolveNurseRates(CaregiverProfile(userId = "nurse_new"))
+        assertEquals(0L, unconfiguredRates.rate12Hour)
+        assertEquals(0L, unconfiguredRates.rate24Hour)
+        assertEquals(0L, unconfiguredRates.halfDayRate)
+        assertEquals(0L, unconfiguredRates.overtimeHourlyRate)
+
+        val records = listOf(
+            // Duty 1: 12h Full Day at historical ₹1000 + 2h APPROVED overtime at ₹150/h = ₹1300 (unauthorized exit flagged, NOT auto-deducted!)
+            AttendanceRecord(
+                id = "att_1",
+                dutyAssignmentId = "da_1",
+                bookingId = "bk_1",
+                shiftDate = "2026-12-02",
+                dutyType = DutyShiftType.HOURS_12,
+                dayType = "FULL_DAY",
+                attendanceStatus = "CHECKED_OUT",
+                checkInTime = "08:00",
+                checkOutTime = "22:00",
+                elapsedMinutes = 840L,
+                fullDaysCredit = 1L,
+                halfDaysCredit = 0L,
+                overtimeApproved = true,
+                approvedOvertimeMinutes = 120L,
+                unauthorizedExitCount = 2L,
+                appliedDailyRate12h = 1000L,
+                appliedHalfDayRate = 500L,
+                appliedOvertimeHourlyRate = 150L
+            ),
+            // Duplicate of Duty 1 (same dutyAssignmentId) -> MUST be deduplicated so nurse is NOT paid twice
+            AttendanceRecord(
+                id = "att_1_dup",
+                dutyAssignmentId = "da_1",
+                bookingId = "bk_1",
+                shiftDate = "2026-12-02",
+                dutyType = DutyShiftType.HOURS_12,
+                dayType = "FULL_DAY",
+                attendanceStatus = "CHECKED_OUT",
+                checkInTime = "08:00",
+                checkOutTime = "22:00",
+                elapsedMinutes = 840L,
+                fullDaysCredit = 1L,
+                appliedDailyRate12h = 1000L,
+                appliedOvertimeHourlyRate = 150L
+            ),
+            // Duty 2: 24h Continuous 36h (1 Full + 1 Half) at historical ₹2000 / ₹1000 half = ₹3000; unapproved OT ignored
+            AttendanceRecord(
+                id = "att_2",
+                dutyAssignmentId = "da_2",
+                bookingId = "bk_2",
+                shiftDate = "2026-12-06",
+                dutyType = DutyShiftType.HOURS_24,
+                dayType = "FULL_DAY",
+                attendanceStatus = "CHECKED_OUT",
+                checkInTime = "08:00",
+                checkOutTime = "20:00",
+                elapsedMinutes = 2160L,
+                fullDaysCredit = 1L,
+                halfDaysCredit = 1L,
+                overtimeApproved = false,
+                approvedOvertimeMinutes = 180L,
+                appliedDailyRate24h = 2000L,
+                appliedHalfDayRate = 1000L,
+                appliedOvertimeHourlyRate = 200L
+            )
+        )
+
+        val summary = DutyAttendancePolicyEngine.computeMonthlyPayroll(
+            periodMonth = "2026-12",
+            records = records,
+            nurse = nurseWithUpdatedRate,
+            incentives = 200L,
+            deductions = 100L
+        )
+        assertEquals(2, summary.deduplicatedRecordCount)
+        assertEquals(1L, summary.duty12hFullDays)
+        assertEquals(1L, summary.duty24hFullDays)
+        assertEquals(1L, summary.duty24hHalfDays)
+        assertEquals(4000L, summary.baseDutyEarnings) // ₹1000 + ₹2000 + ₹1000
+        assertEquals(300L, summary.overtimeAmount)    // 2h * ₹150 (unapproved OT = 0)
+        assertEquals(4400L, summary.netPayable)       // 4000 + 300 + 200 - 100 (exits NOT auto-deducted)
+        assertEquals(2L, summary.flaggedUnauthorizedExits)
+
+        // Approval != Paid separation
+        assertEquals("APPROVED", DutyAttendancePolicyEngine.resolveStatusAfterApproval())
+        assertEquals("APPROVED", DutyAttendancePolicyEngine.resolveStatusAfterManualPayment(4400L, 0L, locked = true))
+        assertEquals("PARTIALLY_PAID", DutyAttendancePolicyEngine.resolveStatusAfterManualPayment(4400L, 2000L, locked = true))
+        assertEquals("PAID", DutyAttendancePolicyEngine.resolveStatusAfterManualPayment(4400L, 4400L, locked = true))
     }
 }

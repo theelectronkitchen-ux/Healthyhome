@@ -223,3 +223,100 @@ fun signOutUser(
         }
     }
 }
+
+data class LinkedAuthProvidersInfo(
+    val uid: String = "",
+    val hasPhoneProvider: Boolean = false,
+    val hasGoogleProvider: Boolean = false,
+    val phoneNumber: String = "",
+    val email: String = ""
+)
+
+fun getCurrentLinkedProviders(): LinkedAuthProvidersInfo {
+    val user = runCatching { Firebase.auth.currentUser }.getOrNull() ?: return LinkedAuthProvidersInfo()
+    val providerIds = user.providerData.map { it.providerId }.toSet()
+    val hasPhone = com.google.firebase.auth.PhoneAuthProvider.PROVIDER_ID in providerIds || !user.phoneNumber.isNullOrBlank()
+    val hasGoogle = GoogleAuthProvider.PROVIDER_ID in providerIds
+    return LinkedAuthProvidersInfo(
+        uid = user.uid,
+        hasPhoneProvider = hasPhone,
+        hasGoogleProvider = hasGoogle,
+        phoneNumber = user.phoneNumber.orEmpty(),
+        email = user.email.orEmpty()
+    )
+}
+
+/**
+ * Links a Google account to the currently signed-in FirebaseUser (e.g., registered via Mobile OTP),
+ * preserving the exact same Firebase UID, role, and profile records.
+ * Never auto-merges two separate Firebase UIDs if credential-already-in-use occurs.
+ */
+fun linkGoogleToCurrentUser(
+    context: Context,
+    credentialManager: CredentialManager,
+    scope: CoroutineScope,
+    onLinked: (String) -> Unit,
+    onError: (String) -> Unit
+) {
+    if (!isFirebaseInitialized(context)) {
+        onError("Firebase configuration missing in this build.")
+        return
+    }
+    val currentUser = Firebase.auth.currentUser
+    if (currentUser == null) {
+        onError("You must be signed in before linking a Google account.")
+        return
+    }
+    val clientId = resolveDefaultWebClientId(context)
+    if (clientId == null) {
+        onError("Google Sign-In configuration missing (default_web_client_id).")
+        return
+    }
+    val activity = context.findActivity()
+    if (activity == null) {
+        onError("Unable to start Google linking from non-activity context.")
+        return
+    }
+
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(signInOption)
+        .build()
+
+    scope.launch {
+        try {
+            val cred = credentialManager.getCredential(activity, request).credential
+            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val idToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                val firebaseCred = GoogleAuthProvider.getCredential(idToken, null)
+                currentUser.linkWithCredential(firebaseCred).await()
+                currentUser.reload().await()
+                onLinked(currentUser.email.orEmpty())
+            } else {
+                onError("Unexpected Google credential type.")
+            }
+        } catch (e: GetCredentialCancellationException) {
+            Log.w("Auth", "Google account linking cancelled: ${e.message}")
+            onError("Google linking was cancelled.")
+        } catch (e: com.google.firebase.auth.FirebaseAuthUserCollisionException) {
+            Log.w("Auth", "Google credential already linked to another Firebase UID: ${e.errorCode}")
+            onError(
+                "This Google account is already associated with a separate Healthy Home account. " +
+                    "For security, separate accounts are never auto-merged. Sign in with that Google account directly or contact Admin support for verified account recovery."
+            )
+        } catch (e: Exception) {
+            Log.e("Auth", "linkGoogleToCurrentUser failed", e)
+            val msg = e.localizedMessage.orEmpty()
+            if (msg.contains("CREDENTIAL_ALREADY_IN_USE", ignoreCase = true) ||
+                msg.contains("PROVIDER_ALREADY_LINKED", ignoreCase = true)
+            ) {
+                onError(
+                    "This Google account is already linked to an existing account. Separate accounts are never auto-merged; use Account Recovery or contact Admin support."
+                )
+            } else {
+                onError(msg.ifBlank { "Unable to link Google account right now." })
+            }
+        }
+    }
+}
+

@@ -179,6 +179,7 @@ fun HealthyHomeAppRoot() {
                                 uid = activeUid,
                                 isAdminUser = resolvedIsAdmin,
                                 verifiedPhoneE164 = user.phoneNumber.orEmpty(),
+                                verifiedEmail = user.email.orEmpty(),
                                 requireAccountTypeStep = requireAccountTypeStepAfterOtp && !resolvedIsAdmin,
                                 onConsumeAccountTypeStep = { requireAccountTypeStepAfterOtp = false },
                                 initialRoleIntent = selectedRoleIntent,
@@ -199,6 +200,7 @@ private fun AuthenticatedSessionHost(
     uid: String,
     isAdminUser: Boolean,
     verifiedPhoneE164: String,
+    verifiedEmail: String,
     requireAccountTypeStep: Boolean,
     onConsumeAccountTypeStep: () -> Unit,
     initialRoleIntent: String,
@@ -248,6 +250,16 @@ private fun AuthenticatedSessionHost(
         viewModel.syncLanguagePreference(currentLanguage.code)
     }
 
+    val currentProfile = (profileState as? UiState.Success)?.data
+
+    LaunchedEffect(uid, isAdminUser, currentProfile?.role) {
+        com.example.data.notifications.LocalNotificationDispatcher.ensureChannels(context.applicationContext)
+        com.example.data.notifications.LocalNotificationDispatcher.syncCurrentFcmToken(
+            context = context.applicationContext,
+            role = if (isAdminUser) "ADMIN" else (currentProfile?.role ?: "USER")
+        )
+    }
+
     // For authorized Admin only, allow toggling between Admin Dashboard and inspecting Patient/Nurse views.
     // Regular users are strictly locked to their own registered role.
     var adminWorkspaceOverride by rememberSaveable { mutableStateOf(if (isAdminUser) "ADMIN" else "AUTO") }
@@ -259,7 +271,6 @@ private fun AuthenticatedSessionHost(
         signOutUser(credentialManager, scope)
     }
 
-    val currentProfile = (profileState as? UiState.Success)?.data
     val restrictedStatusInfo: Pair<String, String>? = remember(isAdminUser, currentProfile, caregiverProfile, patientProfiles) {
         if (isAdminUser) {
             null
@@ -372,6 +383,7 @@ private fun AuthenticatedSessionHost(
                     AppWorkspaceRoute.ACCOUNT_TYPE_SELECTION -> {
                         AccountTypeSelectionScreen(
                             verifiedPhoneE164 = verifiedPhoneE164,
+                            verifiedEmail = verifiedEmail,
                             existingProfileRole = currentProfile?.role,
                             registrationComplete = currentProfile?.registrationComplete == true,
                             hasPatientProfile = patientProfiles.isNotEmpty(),

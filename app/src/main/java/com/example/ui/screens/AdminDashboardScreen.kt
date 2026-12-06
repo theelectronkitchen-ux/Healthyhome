@@ -23,10 +23,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AssignmentInd
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -78,6 +80,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.CaregiverProfile
 import com.example.data.model.CompanyDefaults
 import com.example.data.model.CompanySettings
+import com.example.data.model.HealthcareCatalog
+import com.example.data.model.LocationChangeStatus
 import com.example.data.model.PatientProfile
 import com.example.data.model.ProfileAccountStatus
 import com.example.data.model.ServiceBooking
@@ -134,22 +138,29 @@ fun AdminDashboardScreen(
     val servicePriceHistory by viewModel.servicePriceHistory.collectAsStateWithLifecycle()
     val serviceImageUploadState by viewModel.serviceImageUploadState.collectAsStateWithLifecycle()
     val companySettings by viewModel.companySettings.collectAsStateWithLifecycle()
+    val allAttendance by viewModel.allAttendanceRecords.collectAsStateWithLifecycle()
+    val allBreakRequests by viewModel.allBreakRequests.collectAsStateWithLifecycle()
+    val allAttendanceCorrections by viewModel.allAttendanceCorrections.collectAsStateWithLifecycle()
+    val allLocationChanges by viewModel.allLocationChanges.collectAsStateWithLifecycle()
     val isBusy by viewModel.busy.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showWallpaperManagement by rememberSaveable { mutableStateOf(false) }
     var showServiceManagement by rememberSaveable { mutableStateOf(false) }
+    var showAttendancePayrollHub by rememberSaveable { mutableStateOf(false) }
     var overviewMobileQuery by rememberSaveable { mutableStateOf("") }
     var bookingsSearchQuery by rememberSaveable { mutableStateOf("") }
     var bookingStatusFilter by rememberSaveable { mutableStateOf("ALL") }
     var nurseDocFilter by rememberSaveable { mutableStateOf("ALL") } // ALL, NURSES, PENDING_DOCS, ALL_DOCS
     var nurseLifecycleFilter by rememberSaveable { mutableStateOf("ACTIVE_LIST") } // ACTIVE_LIST, SUSPENDED, ARCHIVED, DELETED
+    var nurseProfessionFilter by rememberSaveable { mutableStateOf("ALL") }
     var nurseSearchMobile by rememberSaveable { mutableStateOf("") }
     var opsSectionFilter by rememberSaveable { mutableStateOf("ALL") } // ALL, PATIENTS, MEDICINES, COMPLAINTS
     var patientLifecycleFilter by rememberSaveable { mutableStateOf("ACTIVE_LIST") } // ACTIVE_LIST, SUSPENDED, ARCHIVED, DELETED
     var patientSearchMobile by rememberSaveable { mutableStateOf("") }
 
     var manageBooking by remember { mutableStateOf<ServiceBooking?>(null) }
+    var assignDutyBooking by remember { mutableStateOf<ServiceBooking?>(null) }
     var invoiceBooking by remember { mutableStateOf<ServiceBooking?>(null) }
     var reviewCaregiver by remember { mutableStateOf<CaregiverProfile?>(null) }
     var reviewDoc by remember { mutableStateOf<UserDocument?>(null) }
@@ -166,12 +177,59 @@ fun AdminDashboardScreen(
     var messageTarget by remember { mutableStateOf<AdminMessageTarget?>(null) }
     var fullPhotoPreview by remember { mutableStateOf<QuadPhotoPreview?>(null) }
 
-    val anyOverlayOpen = showWallpaperManagement || showServiceManagement
+    val anyOverlayOpen = showWallpaperManagement || showServiceManagement || showAttendancePayrollHub
     // Never exit the app directly on Back press: close sub-screens -> return to Overview tab -> exit dialog.
     BackHandler(enabled = !anyOverlayOpen && selectedTab != 0) {
         selectedTab = 0
     }
     ConfirmExitBackHandler(enabled = !anyOverlayOpen && selectedTab == 0)
+
+    if (showAttendancePayrollHub) {
+        BackHandler { showAttendancePayrollHub = false }
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = s.t("Duty Attendance, Geofence & Payroll", "ड्यूटी उपस्थिति, जियोफेंस एवं वेतन"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = s.t("100m GPS Monitoring • Approvals • Audit • Payroll", "100मी GPS निगरानी • स्वीकृति • ऑडिट • वेतन"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = { showAttendancePayrollHub = false },
+                            modifier = Modifier.testTag("admin_attendance_payroll_back_btn")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.t("Back", "वापस"))
+                        }
+                    }
+                )
+            }
+        ) { hubPadding ->
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(hubPadding),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    AdminAttendancePayrollSection(viewModel = viewModel)
+                }
+            }
+        }
+        return
+    }
 
     if (showServiceManagement) {
         AdminServiceManagementScreen(
@@ -452,6 +510,68 @@ fun AdminDashboardScreen(
                                         selectedTab = 1
                                     },
                                     modifier = Modifier.weight(1f).testTag("kpi_revenue")
+                                )
+                            }
+                        }
+                    }
+
+                    // Duty Attendance, 100m Geofence Monitoring, Approvals & Monthly Payroll Hub
+                    item {
+                        val activeOnDutyCount = allAttendance.count { it.attendanceStatus == "CHECKED_IN" }
+                        val pendingApprovalsCount =
+                            allBreakRequests.count { it.status == "PENDING" } +
+                                allAttendanceCorrections.count { it.status == "PENDING" } +
+                                allLocationChanges.count { it.status == LocationChangeStatus.PENDING }
+                        Card(
+                            onClick = { showAttendancePayrollHub = true },
+                            shape = AppCardShape,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(
+                                1.dp,
+                                if (pendingApprovalsCount > 0) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                                else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_attendance_payroll_hub_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AccountBalanceWallet,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(10.dp).size(22.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = s.t("Attendance, Geofence & Payroll Hub", "उपस्थिति, 100मी जियोफेंस एवं वेतन हब"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = s.t(
+                                            "$activeOnDutyCount on duty • $pendingApprovalsCount pending approvals • Audit & PDF Slips",
+                                            "$activeOnDutyCount ड्यूटी पर • $pendingApprovalsCount लंबित स्वीकृति • ऑडिट व वेतन पर्ची"
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (pendingApprovalsCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = s.t("Open Attendance & Payroll Hub", "उपस्थिति एवं वेतन हब खोलें"),
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -755,6 +875,20 @@ fun AdminDashboardScreen(
                                             ) {
                                                 Text(s.t("Manage Booking", "बुकिंग प्रबंधित करें"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
+                                            if (bk.status !in setOf("COMPLETED", "CANCELLED", "REJECTED")) {
+                                                FilledTonalButton(
+                                                    onClick = { assignDutyBooking = bk },
+                                                    shape = AppButtonShape,
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                    modifier = Modifier
+                                                        .height(48.dp)
+                                                        .testTag("admin_assign_duty_btn_${bk.id}")
+                                                ) {
+                                                    Icon(Icons.Default.AssignmentInd, contentDescription = "Assign Duty", modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(s.t("Assign Duty", "ड्यूटी दें"), maxLines = 1)
+                                                }
+                                            }
                                             OutlinedButton(
                                                 onClick = { invoiceBooking = bk },
                                                 shape = AppButtonShape,
@@ -801,18 +935,24 @@ fun AdminDashboardScreen(
                         caregivers.count { it.effectiveAccountStatus == ProfileAccountStatus.DELETED }
                     }
 
-                    val filteredCaregivers = remember(caregivers, nurseSearchMobile, nurseLifecycleFilter) {
+                    val filteredCaregivers = remember(caregivers, nurseSearchMobile, nurseLifecycleFilter, nurseProfessionFilter) {
                         val byLifecycle = when (nurseLifecycleFilter) {
                             "SUSPENDED" -> caregivers.filter { it.effectiveAccountStatus == ProfileAccountStatus.SUSPENDED }
                             "ARCHIVED" -> caregivers.filter { it.effectiveAccountStatus == ProfileAccountStatus.ARCHIVED }
                             "DELETED" -> caregivers.filter { it.effectiveAccountStatus == ProfileAccountStatus.DELETED }
                             else -> caregivers.filter { it.effectiveAccountStatus !in setOf(ProfileAccountStatus.ARCHIVED, ProfileAccountStatus.DELETED) }
                         }
-                        if (nurseSearchMobile.isBlank()) byLifecycle
-                        else byLifecycle.filter {
+                        val byProfession = if (nurseProfessionFilter == "ALL") {
+                            byLifecycle
+                        } else {
+                            byLifecycle.filter { it.profession.equals(nurseProfessionFilter, ignoreCase = true) }
+                        }
+                        if (nurseSearchMobile.isBlank()) byProfession
+                        else byProfession.filter {
                             matchesMobileQuery(nurseSearchMobile, it.mobile, it.alternateMobile, it.emergencyContact) ||
                                 it.fullName.contains(nurseSearchMobile, true) ||
-                                it.nurseCode.contains(nurseSearchMobile, true)
+                                it.nurseCode.contains(nurseSearchMobile, true) ||
+                                it.profession.contains(nurseSearchMobile, true)
                         }
                     }
                     val visibleDocs = remember(documents, nurseDocFilter) {
@@ -878,6 +1018,20 @@ fun AdminDashboardScreen(
                                             shape = RoundedCornerShape(12.dp),
                                             label = { Text(label) },
                                             modifier = Modifier.testTag("nurse_lifecycle_chip_$key")
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val profChips = listOf("ALL" to s.t("All Professions", "सभी पद")) +
+                                        HealthcareCatalog.nurseProfessions.map { it to it }
+                                    items(profChips) { (key, label) ->
+                                        FilterChip(
+                                            selected = nurseProfessionFilter == key,
+                                            onClick = { nurseProfessionFilter = key },
+                                            shape = RoundedCornerShape(12.dp),
+                                            label = { Text(label) },
+                                            modifier = Modifier.testTag("nurse_profession_chip_${key.take(12)}")
                                         )
                                     }
                                 }
@@ -1898,6 +2052,36 @@ fun AdminDashboardScreen(
             companySettings = companySettings,
             onDismiss = { invoiceBooking = null },
             onMessage = viewModel::showToast
+        )
+    }
+
+    // Admin Duty Assignment Dialog (12h/24h GPS & Daily Salary Rate)
+    assignDutyBooking?.let { bk ->
+        AdminAssignDutyDialog(
+            booking = bk,
+            verifiedCaregivers = verifiedNurses,
+            isBusy = isBusy,
+            onDismiss = { assignDutyBooking = null },
+            onAssign = { nurse, dutyType, startDt, endDt, startEpoch, endEpoch, lat, lng, addr, dailyRate, halfRate, otRate, notes ->
+                viewModel.adminCreateDutyAssignment(
+                    booking = bk,
+                    nurse = nurse,
+                    dutyType = dutyType,
+                    scheduledStartDateTime = startDt,
+                    scheduledEndDateTime = endDt,
+                    scheduledStartEpochMs = startEpoch,
+                    scheduledEndEpochMs = endEpoch,
+                    patientLat = lat,
+                    patientLng = lng,
+                    approvedAddress = addr,
+                    applicableDailyRateInr = dailyRate,
+                    applicableHalfDayRateInr = halfRate,
+                    applicableOvertimeHourlyRateInr = otRate,
+                    adminNotes = notes
+                ) {
+                    assignDutyBooking = null
+                }
+            }
         )
     }
 }

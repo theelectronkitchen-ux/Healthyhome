@@ -169,6 +169,11 @@ service cloud.firestore {
              isOptionalString(data, 'adminRemarks', 500) &&
              data.availableForDuty is bool &&
              (!('dailySalaryRate' in data) || data.dailySalaryRate == null || (data.dailySalaryRate is int && data.dailySalaryRate >= 0 && data.dailySalaryRate <= 100000)) &&
+             (!('dailyRate12Hour' in data) || data.dailyRate12Hour == null || (data.dailyRate12Hour is int && data.dailyRate12Hour >= 0 && data.dailyRate12Hour <= 100000)) &&
+             (!('dailyRate24Hour' in data) || data.dailyRate24Hour == null || (data.dailyRate24Hour is int && data.dailyRate24Hour >= 0 && data.dailyRate24Hour <= 100000)) &&
+             (!('halfDayRate' in data) || data.halfDayRate == null || (data.halfDayRate is int && data.halfDayRate >= 0 && data.halfDayRate <= 100000)) &&
+             (!('overtimeHourlyRate' in data) || data.overtimeHourlyRate == null || (data.overtimeHourlyRate is int && data.overtimeHourlyRate >= 0 && data.overtimeHourlyRate <= 50000)) &&
+             isOptionalTimestamp(data, 'salaryConfigUpdatedAt') &&
              (!('suspended' in data) || data.suspended == null || data.suspended is bool) &&
              isOptionalPhotoUrl(data, 'profilePhotoUrl') &&
              isOptionalString(data, 'profilePhotoStoragePath', 300) &&
@@ -274,8 +279,11 @@ service cloud.firestore {
              data.shiftDate is string && data.shiftDate.size() >= 4 && data.shiftDate.size() <= 40 &&
              data.checkInTime is string && data.checkInTime.size() >= 2 && data.checkInTime.size() <= 40 &&
              isOptionalString(data, 'checkOutTime', 40) &&
-             data.attendanceStatus in ['CHECKED_IN', 'CHECKED_OUT'] &&
-             isOptionalString(data, 'notes', 400) &&
+             data.attendanceStatus in ['CHECKED_IN', 'CHECKED_OUT', 'PENDING_REVIEW'] &&
+             isOptionalString(data, 'notes', 500) &&
+             isOptionalString(data, 'dutyAssignmentId', 128) &&
+             isOptionalString(data, 'dutyType', 20) &&
+             isOptionalString(data, 'dayType', 20) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -578,7 +586,7 @@ service cloud.firestore {
                        incoming().paymentStatus == 'UNPAID' &&
                        incoming().assignedNurseUid == '' &&
                        incoming().keys().hasAll(['bookingCode', 'userId', 'patientProfileId', 'patientName', 'patientMobile', 'serviceName', 'serviceAddress', 'startDate', 'preferredShift', 'durationDays', 'status', 'assignedNurseUid', 'serviceAmount', 'additionalCharges', 'discount', 'finalAmount', 'paymentMethod', 'paymentStatus', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['bookingCode', 'userId', 'patientProfileId', 'patientName', 'patientMobile', 'serviceName', 'serviceAddress', 'mapsLink', 'startDate', 'preferredShift', 'durationDays', 'medicalRequirements', 'additionalInstructions', 'status', 'assignedNurseUid', 'assignedNurseName', 'assignedNurseCode', 'adminNotes', 'serviceAmount', 'additionalCharges', 'discount', 'finalAmount', 'paymentMethod', 'paymentStatus', 'upiReference', 'paymentNotes', 'paymentScreenshotBase64', 'rating', 'reviewComment', 'serviceId', 'serviceImageUrl', 'pricingModel', 'unitPrice', 'quantity', 'originalServiceAmount', 'discountType', 'discountValue', 'discountCouponCode', 'taxableAmount', 'gstApplicable', 'gstRatePercent', 'gstAmount', 'travelChargesIncluded', 'currency', 'pricingVersion', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['bookingCode', 'userId', 'patientProfileId', 'patientName', 'patientMobile', 'serviceName', 'serviceAddress', 'houseNo', 'street', 'area', 'landmark', 'city', 'pinCode', 'locationSource', 'mapsLink', 'latitude', 'longitude', 'locationVerified', 'locationHistoryCount', 'startDate', 'preferredShift', 'dutyType', 'scheduledStartDateTime', 'scheduledEndDateTime', 'activeDutyAssignmentId', 'durationDays', 'medicalRequirements', 'additionalInstructions', 'status', 'assignedNurseUid', 'assignedNurseName', 'assignedNurseCode', 'adminNotes', 'serviceAmount', 'additionalCharges', 'discount', 'finalAmount', 'paymentMethod', 'paymentStatus', 'upiReference', 'paymentNotes', 'paymentScreenshotBase64', 'rating', 'reviewComment', 'serviceId', 'serviceImageUrl', 'pricingModel', 'unitPrice', 'quantity', 'originalServiceAmount', 'discountType', 'discountValue', 'discountCouponCode', 'taxableAmount', 'gstApplicable', 'gstRatePercent', 'gstAmount', 'travelChargesIncluded', 'currency', 'pricingVersion', 'createdAt', 'updatedAt']) &&
                        isValidServiceBooking(incoming()) &&
                        (!('serviceId' in incoming()) || incoming().serviceId == null || incoming().serviceId == '' || hasValidBookingServiceSnapshot(incoming()));
       allow update: if isSignedIn() &&
@@ -594,6 +602,13 @@ service cloud.firestore {
                            !(existing().status in ['COMPLETED', 'CANCELLED', 'REJECTED']) &&
                            incoming().status == 'CANCELLED' &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         ) ||
+                         (
+                           // Action: Patient directly updates service location ONLY when NO nurse is assigned
+                           existing().userId == request.auth.uid &&
+                           existing().assignedNurseUid == '' &&
+                           !(existing().status in ['COMPLETED', 'CANCELLED', 'REJECTED']) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['serviceAddress', 'houseNo', 'street', 'area', 'landmark', 'city', 'pinCode', 'locationSource', 'mapsLink', 'latitude', 'longitude', 'locationVerified', 'locationHistoryCount', 'updatedAt'])
                          ) ||
                          (
                            // Action: Patient submits UPI reference or Cash payment claim (NEVER PAID directly)
@@ -625,10 +640,11 @@ service cloud.firestore {
       allow list: if isSignedIn() && (existing().nurseUid == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
                        isValidId(attendanceId) &&
-                       incoming().nurseUid == request.auth.uid &&
+                       (incoming().nurseUid == request.auth.uid || isAdmin()) &&
                        incoming().attendanceStatus == 'CHECKED_IN' &&
+                       (!('adminVerified' in incoming()) || incoming().adminVerified == false || isAdmin()) &&
+                       (!('overtimeApproved' in incoming()) || incoming().overtimeApproved == false || isAdmin()) &&
                        incoming().keys().hasAll(['nurseUid', 'bookingId', 'bookingCode', 'patientName', 'shiftDate', 'checkInTime', 'attendanceStatus', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['nurseUid', 'bookingId', 'bookingCode', 'patientName', 'shiftDate', 'checkInTime', 'checkOutTime', 'attendanceStatus', 'notes', 'createdAt', 'updatedAt']) &&
                        isValidAttendanceRecord(incoming());
       allow update: if isSignedIn() &&
                        isValidId(attendanceId) &&
@@ -637,10 +653,23 @@ service cloud.firestore {
                        incoming().bookingId == existing().bookingId &&
                        incoming().createdAt == existing().createdAt && (
                          isAdmin() || (
+                           // Action: Nurse checks out or updates own monitoring telemetry counters (cannot self-verify or self-approve overtime)
                            existing().nurseUid == request.auth.uid &&
                            existing().attendanceStatus == 'CHECKED_IN' &&
-                           incoming().attendanceStatus == 'CHECKED_OUT' &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['checkOutTime', 'attendanceStatus', 'notes', 'updatedAt'])
+                           incoming().attendanceStatus in ['CHECKED_IN', 'CHECKED_OUT', 'PENDING_REVIEW'] &&
+                           (!('adminVerified' in incoming()) || incoming().adminVerified == existing().get('adminVerified', false)) &&
+                           (!('overtimeApproved' in incoming()) || incoming().overtimeApproved == existing().get('overtimeApproved', false)) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'checkOutTime', 'checkOutEpochMs', 'attendanceStatus',
+                             'checkOutLatitude', 'checkOutLongitude', 'checkOutAccuracyMeters', 'checkOutDistanceMeters',
+                             'dayType', 'elapsedMinutes', 'lateArrivalMinutes', 'earlyCheckoutMinutes', 'combinedGraceUsedMinutes',
+                             'fullDaysCredit', 'halfDaysCredit', 'overtimeMinutes', 'computedEarningsInr',
+                             'originalCheckOutTime', 'originalDayType',
+                             'reviewFlagged', 'reviewFlagReason',
+                             'checkoutExceptionRequested', 'checkoutExceptionReason',
+                             'unauthorizedExitCount', 'monitoringGapCount',
+                             'notes', 'updatedAt'
+                           ])
                          )
                        );
       allow delete: if isSignedIn() && isValidId(attendanceId) && isAdmin();
@@ -679,8 +708,8 @@ service cloud.firestore {
                        isValidId(notificationId) &&
                        isValidNotification(incoming()) &&
                        incoming().keys().hasAll(['userId', 'titleEn', 'titleHi', 'bodyEn', 'bodyHi', 'category', 'readFlag', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'titleEn', 'titleHi', 'bodyEn', 'bodyHi', 'category', 'readFlag', 'createdAt']) &&
-                       (incoming().userId == request.auth.uid || isAdmin());
+                       incoming().keys().hasOnly(['userId', 'titleEn', 'titleHi', 'bodyEn', 'bodyHi', 'category', 'dedupeKey', 'relatedBookingId', 'relatedDutyId', 'priority', 'readFlag', 'createdAt']) &&
+                       (incoming().userId == request.auth.uid || incoming().userId == 'ADMIN_BROADCAST' || isAdmin());
       allow update: if isSignedIn() &&
                        isValidId(notificationId) &&
                        isValidNotification(incoming()) &&
@@ -720,7 +749,7 @@ service cloud.firestore {
                        isValidId(logId) &&
                        incoming().actorUid == request.auth.uid &&
                        incoming().keys().hasAll(['actorUid', 'actorRole', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt']) &&
-                       incoming().keys().hasOnly(['actorUid', 'actorRole', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'actorRole', 'action', 'targetCollection', 'targetId', 'previousValue', 'newValue', 'reason', 'summary', 'createdAt']) &&
                        isValidAuditLog(incoming());
       allow update, delete: if false;
     }
@@ -795,6 +824,144 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['serviceId', 'serviceName', 'oldPricingSummary', 'newPricingSummary', 'oldFixedPrice', 'oldDailyPrice', 'oldWeeklyPrice', 'oldMonthlyPrice', 'newFixedPrice', 'newDailyPrice', 'newWeeklyPrice', 'newMonthlyPrice', 'oldGstRatePercent', 'newGstRatePercent', 'oldDiscountSummary', 'newDiscountSummary', 'changedByAdminUid', 'changedByAdminEmail', 'changeReason', 'pricingVersion', 'createdAt']) &&
                        isValidServicePriceHistory(incoming());
       allow update, delete: if false;
+    }
+
+    // --- PHASE 3-13: DUTY ASSIGNMENTS, 100M GEOFENCING, BREAKS, CORRECTIONS, LOCATION CHANGES, PAYROLL & FCM ---
+
+    match /duty_assignments/{assignmentId} {
+      allow get: if isSignedIn() && isValidId(assignmentId) && (
+                    isAdmin() ||
+                    existing().nurseUid == request.auth.uid ||
+                    existing().patientUid == request.auth.uid
+                  );
+      allow list: if isSignedIn() && (
+                     isAdmin() ||
+                     existing().nurseUid == request.auth.uid ||
+                     existing().patientUid == request.auth.uid
+                   );
+      allow create: if isSignedIn() &&
+                       isValidId(assignmentId) &&
+                       isAdmin() &&
+                       incoming().bookingId is string && incoming().bookingId.size() >= 1 &&
+                       incoming().nurseUid is string && incoming().nurseUid.size() >= 1 &&
+                       incoming().patientUid is string && incoming().patientUid.size() >= 1 &&
+                       incoming().dutyType in ['12_HOURS', '24_HOURS'] &&
+                       incoming().assignmentStatus in ['ASSIGNED', 'ACTIVE', 'COMPLETED', 'CANCELLED'] &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow update: if isSignedIn() &&
+                       isValidId(assignmentId) &&
+                       incoming().bookingId == existing().bookingId &&
+                       incoming().nurseUid == existing().nurseUid &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() || (
+                           existing().nurseUid == request.auth.uid &&
+                           incoming().assignmentStatus in ['ACTIVE', 'COMPLETED'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['assignmentStatus', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(assignmentId) && isAdmin();
+    }
+
+    match /geofence_events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && (existing().nurseUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().nurseUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(eventId) &&
+                       (incoming().nurseUid == request.auth.uid || isAdmin()) &&
+                       incoming().eventType in ['CHECK_IN', 'CHECK_OUT', 'UNAUTHORIZED_EXIT', 'RE_ENTRY', 'APPROVED_BREAK_EXIT', 'EMERGENCY_EXIT', 'GPS_DISABLED', 'PERMISSION_DENIED', 'MONITORING_GAP', 'LOCATION_PING'] &&
+                       isValidTimestamp(incoming().createdAt);
+      allow update, delete: if false;
+    }
+
+    match /duty_break_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (existing().nurseUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().nurseUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().nurseUid == request.auth.uid &&
+                       incoming().requestType in ['APPROVED_BREAK', 'EMERGENCY_EXIT'] &&
+                       incoming().status == 'PENDING' &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow update: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       isAdmin() &&
+                       incoming().nurseUid == existing().nurseUid &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isSignedIn() && isValidId(requestId) && isAdmin();
+    }
+
+    match /attendance_corrections/{correctionId} {
+      allow get: if isSignedIn() && isValidId(correctionId) && (existing().nurseUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().nurseUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(correctionId) &&
+                       incoming().nurseUid == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().reason is string && incoming().reason.size() >= 3 && incoming().reason.size() <= 600 &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow update: if isSignedIn() &&
+                       isValidId(correctionId) &&
+                       isAdmin() &&
+                       incoming().nurseUid == existing().nurseUid &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isSignedIn() && isValidId(correctionId) && isAdmin();
+    }
+
+    match /booking_location_changes/{changeId} {
+      allow get: if isSignedIn() && isValidId(changeId) && (
+                    isAdmin() ||
+                    existing().patientUid == request.auth.uid ||
+                    existing().assignedNurseUid == request.auth.uid
+                  );
+      allow list: if isSignedIn() && (
+                     isAdmin() ||
+                     existing().patientUid == request.auth.uid ||
+                     existing().assignedNurseUid == request.auth.uid
+                   );
+      allow create: if isSignedIn() &&
+                       isValidId(changeId) &&
+                       incoming().patientUid == request.auth.uid &&
+                       incoming().bookingId is string && incoming().bookingId.size() >= 1 &&
+                       incoming().requestedAddress is string && incoming().requestedAddress.size() >= 4 &&
+                       (
+                         (incoming().nurseAssignedAtRequest == false && incoming().status == 'APPLIED_DIRECT') ||
+                         (incoming().nurseAssignedAtRequest == true && incoming().status == 'PENDING')
+                       ) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow update: if isSignedIn() &&
+                       isValidId(changeId) &&
+                       isAdmin() &&
+                       incoming().patientUid == existing().patientUid &&
+                       incoming().bookingId == existing().bookingId &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isSignedIn() && isValidId(changeId) && isAdmin();
+    }
+
+    match /payroll_records/{payrollId} {
+      allow get: if isSignedIn() && isValidId(payrollId) && (existing().nurseUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().nurseUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if isSignedIn() && isValidId(payrollId) && isAdmin();
+    }
+
+    match /salary_payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && (existing().nurseUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().nurseUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if isSignedIn() && isValidId(paymentId) && isAdmin();
+    }
+
+    match /device_tokens/{tokenUid} {
+      allow get: if isSignedIn() && isValidId(tokenUid) && (isOwner(tokenUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() &&
+                               isValidId(tokenUid) &&
+                               (isOwner(tokenUid) || isAdmin()) &&
+                               incoming().userId == tokenUid &&
+                               incoming().token is string && incoming().token.size() >= 10 && incoming().token.size() <= 512;
+      allow delete: if isSignedIn() && isValidId(tokenUid) && (isOwner(tokenUid) || isAdmin());
     }
   }
 }

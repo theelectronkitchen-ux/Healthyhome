@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Medication
@@ -101,8 +102,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.AppWallpaper
+import com.example.data.model.BookingLocationChangeRequest
 import com.example.data.model.HealthcareCatalog
 import com.example.data.model.HealthcareService
+import com.example.data.model.LocationChangeStatus
 import com.example.data.model.PatientProfile
 import com.example.data.model.PendingDocumentDraft
 import com.example.data.model.ProfileAccountStatus
@@ -110,6 +113,7 @@ import com.example.data.model.ProfilePhotoUploadState
 import com.example.data.model.ServiceBooking
 import com.example.data.model.ServicePricingEngine
 import com.example.data.model.ServicePricingModel
+import com.example.data.model.StructuredServiceLocation
 import com.example.data.model.effectiveAccountStatus
 import com.example.data.util.DeviceMediaHelper
 import com.example.data.util.InstalledUpiApp
@@ -117,6 +121,7 @@ import com.example.data.util.UpiOutcomeStatus
 import com.example.data.util.UpiPaymentHelper
 import com.example.i18n.AppLanguage
 import com.example.i18n.appStrings
+import com.example.ui.components.AccountSecurityLinkingCard
 import com.example.ui.components.AppButtonShape
 import com.example.ui.components.AppLargeButtonShape
 import com.example.ui.components.AppearanceSettingsCard
@@ -124,6 +129,7 @@ import com.example.ui.components.BookingInvoiceDialog
 import com.example.ui.components.BookingWorkflowStepper
 import com.example.ui.components.BrandBottomWaveOverlay
 import com.example.ui.components.BrandLogoBadge
+import com.example.ui.components.ChangeServiceLocationDialog
 import com.example.ui.components.CompanyContactCard
 import com.example.ui.components.ConfirmExitBackHandler
 import com.example.ui.components.CustomerServiceCatalogCard
@@ -144,6 +150,7 @@ import com.example.ui.components.ProfilePhotoCropPreviewDialog
 import com.example.ui.components.ProfilePhotoUploadBanner
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ServiceImageBanner
+import com.example.ui.components.ServiceLocationSelector
 import com.example.ui.components.ServicePriceBreakdownCard
 import com.example.ui.components.SlidingWallpaperBackground
 import com.example.ui.components.StatusBadge
@@ -181,6 +188,7 @@ fun PatientDashboardScreen(
     val photoUploadState by viewModel.profilePhotoUploadState.collectAsStateWithLifecycle()
     val activeWallpapers by viewModel.activeWallpapers.collectAsStateWithLifecycle()
     val publishedServices by viewModel.publishedServices.collectAsStateWithLifecycle()
+    val patientLocationChanges by viewModel.patientLocationChanges.collectAsStateWithLifecycle()
     val isBusy by viewModel.busy.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -189,6 +197,7 @@ fun PatientDashboardScreen(
     var paymentTargetBooking by remember { mutableStateOf<ServiceBooking?>(null) }
     var invoiceTargetBooking by remember { mutableStateOf<ServiceBooking?>(null) }
     var reviewTargetBooking by remember { mutableStateOf<ServiceBooking?>(null) }
+    var changeLocationBooking by remember { mutableStateOf<ServiceBooking?>(null) }
     var editingPatient by remember { mutableStateOf<PatientProfile?>(null) }
     var showComplaintDialog by remember { mutableStateOf(false) }
     var photoTargetPatient by remember { mutableStateOf<PatientProfile?>(null) }
@@ -359,7 +368,7 @@ fun PatientDashboardScreen(
                     isBusy = isBusy,
                     onAddFamilyPatient = onAddFamilyPatient,
                     onMessage = viewModel::showToast,
-                    onCreateDynamicBooking = { patient, serviceId, model, qty, coupon, addr, maps, date, shift, medReq, instr, payMethod, onError, onSubmitted ->
+                    onCreateDynamicBooking = { patient, serviceId, model, qty, coupon, addr, maps, date, shift, medReq, instr, payMethod, structuredLoc, onError, onSubmitted ->
                         viewModel.createDynamicBooking(
                             patient = patient,
                             serviceId = serviceId,
@@ -373,6 +382,7 @@ fun PatientDashboardScreen(
                             medicalRequirements = medReq,
                             additionalInstructions = instr,
                             paymentMethod = payMethod,
+                            structuredLocation = structuredLoc,
                             onError = onError,
                             onSuccess = { code ->
                                 onSubmitted(code)
@@ -385,10 +395,12 @@ fun PatientDashboardScreen(
                 2 -> PatientBookingsTab(
                     modifier = Modifier.padding(padding),
                     bookings = bookings,
+                    locationChanges = patientLocationChanges,
                     onCancelBooking = viewModel::cancelBooking,
                     onPayBooking = { paymentTargetBooking = it },
                     onViewInvoice = { invoiceTargetBooking = it },
-                    onReviewBooking = { reviewTargetBooking = it }
+                    onReviewBooking = { reviewTargetBooking = it },
+                    onChangeLocation = { changeLocationBooking = it }
                 )
 
                 3 -> PatientPaymentsAndMedicineTab(
@@ -1281,6 +1293,24 @@ fun PatientDashboardScreen(
             onMessage = viewModel::showToast
         )
     }
+
+    changeLocationBooking?.let { bk ->
+        ChangeServiceLocationDialog(
+            booking = bk,
+            isBusy = isBusy,
+            onDismiss = { changeLocationBooking = null },
+            onSubmitChange = { newLoc, reason ->
+                viewModel.patientSubmitLocationChange(
+                    booking = bk,
+                    newLocation = newLoc,
+                    reason = reason
+                ) {
+                    changeLocationBooking = null
+                }
+            },
+            onMessage = viewModel::showToast
+        )
+    }
 }
 
 @Composable
@@ -1530,6 +1560,7 @@ private fun PatientBookServiceTab(
         medicalRequirements: String,
         additionalInstructions: String,
         paymentMethod: String,
+        structuredLocation: StructuredServiceLocation?,
         onError: (String) -> Unit,
         onSubmitted: (String) -> Unit
     ) -> Unit
@@ -1564,10 +1595,20 @@ private fun PatientBookServiceTab(
     }
     var couponCodeInput by rememberSaveable(selectedService?.id) { mutableStateOf("") }
 
-    var serviceAddress by rememberSaveable(activePatient?.id) {
-        mutableStateOf(
-            activePatient?.let { "${it.completeAddress}, ${it.city}, ${it.district} - ${it.pinCode}" } ?: ""
+    val initialStructuredLocation = remember(activePatient?.id) {
+        StructuredServiceLocation(
+            street = activePatient?.completeAddress.orEmpty(),
+            area = activePatient?.district.orEmpty(),
+            city = activePatient?.city.orEmpty().ifBlank { "Ranchi" },
+            pinCode = activePatient?.pinCode.orEmpty(),
+            locationSource = "MANUAL"
         )
+    }
+    var confirmedStructuredLocation by remember(activePatient?.id) {
+        mutableStateOf<StructuredServiceLocation?>(null)
+    }
+    var serviceAddress by rememberSaveable(activePatient?.id) {
+        mutableStateOf(initialStructuredLocation.formattedAddress())
     }
     var mapsLink by rememberSaveable(activePatient?.id) { mutableStateOf(activePatient?.mapsLink ?: "") }
     var startDate by rememberSaveable { mutableStateOf(defaultDate) }
@@ -1840,20 +1881,14 @@ private fun PatientBookServiceTab(
         }
 
         item {
-            OutlinedTextField(
-                value = serviceAddress,
-                onValueChange = { serviceAddress = it },
-                label = { Text(s.completeAddressLabel) },
-                minLines = 2,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().testTag("booking_address_input")
-            )
-        }
-
-        item {
-            LocationCaptureField(
-                mapsLink = mapsLink,
-                onMapsLinkChange = { mapsLink = it },
+            ServiceLocationSelector(
+                initialLocation = confirmedStructuredLocation ?: initialStructuredLocation,
+                isConfirmed = confirmedStructuredLocation != null,
+                onLocationConfirmed = { confirmed ->
+                    confirmedStructuredLocation = confirmed
+                    serviceAddress = confirmed.formattedAddress()
+                    mapsLink = confirmed.mapsUrl()
+                },
                 onMessage = onMessage
             )
         }
@@ -1999,19 +2034,25 @@ private fun PatientBookServiceTab(
                                 else -> {
                                     submitError = null
                                     isSubmitting = true
+                                    val finalLocation = confirmedStructuredLocation ?: initialStructuredLocation.copy(
+                                        street = serviceAddress.trim()
+                                    )
+                                    val resolvedAddr = finalLocation.formattedAddress().ifBlank { serviceAddress }
+                                    val resolvedMaps = finalLocation.mapsUrl().ifBlank { mapsLink }
                                     onCreateDynamicBooking(
                                         activePatient,
                                         selectedService.id,
                                         activePricingModel,
                                         effectiveQty,
                                         couponCodeInput.trim(),
-                                        serviceAddress,
-                                        mapsLink,
+                                        resolvedAddr,
+                                        resolvedMaps,
                                         startDate,
                                         shift,
                                         medReq,
                                         instructions,
                                         paymentMethod,
+                                        finalLocation,
                                         { errMsg ->
                                             isSubmitting = false
                                             submitError = errMsg
@@ -2075,10 +2116,12 @@ private fun PatientBookServiceTab(
 private fun PatientBookingsTab(
     modifier: Modifier,
     bookings: List<ServiceBooking>,
+    locationChanges: List<BookingLocationChangeRequest>,
     onCancelBooking: (String) -> Unit,
     onPayBooking: (ServiceBooking) -> Unit,
     onViewInvoice: (ServiceBooking) -> Unit,
-    onReviewBooking: (ServiceBooking) -> Unit
+    onReviewBooking: (ServiceBooking) -> Unit,
+    onChangeLocation: (ServiceBooking) -> Unit
 ) {
     val s = appStrings()
     var filter by rememberSaveable { mutableStateOf("ALL") }
@@ -2188,6 +2231,33 @@ private fun PatientBookingsTab(
                         StatusBadge(status = bk.paymentStatus)
                     }
 
+                    val latestLocChange = locationChanges.firstOrNull { it.bookingId == bk.id }
+                    if (latestLocChange != null) {
+                        val badgeColor = when (latestLocChange.status) {
+                            LocationChangeStatus.PENDING -> MaterialTheme.colorScheme.tertiaryContainer
+                            LocationChangeStatus.APPROVED, LocationChangeStatus.APPLIED_DIRECT -> MaterialTheme.colorScheme.secondaryContainer
+                            else -> MaterialTheme.colorScheme.errorContainer
+                        }
+                        Surface(
+                            color = badgeColor,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = when (latestLocChange.status) {
+                                    LocationChangeStatus.PENDING ->
+                                        s.t("Location Change: Pending Admin Approval (${latestLocChange.requestedAddress})", "लोकेशन बदलाव: एडमिन स्वीकृति लंबित (${latestLocChange.requestedAddress})")
+                                    LocationChangeStatus.APPROVED, LocationChangeStatus.APPLIED_DIRECT ->
+                                        s.t("Service Location Updated: ${latestLocChange.requestedAddress}", "सेवा लोकेशन अपडेट हुआ: ${latestLocChange.requestedAddress}")
+                                    else ->
+                                        s.t("Location Change Rejected: ${latestLocChange.adminRemarks.ifBlank { "Please contact support" }}", "लोकेशन बदलाव अस्वीकृत: ${latestLocChange.adminRemarks}")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = { onViewInvoice(bk) },
@@ -2237,6 +2307,21 @@ private fun PatientBookingsTab(
                             ) {
                                 Text(s.t("Review", "समीक्षा"), maxLines = 1)
                             }
+                        }
+                    }
+
+                    if (bk.status !in setOf("COMPLETED", "CANCELLED", "REJECTED")) {
+                        OutlinedButton(
+                            onClick = { onChangeLocation(bk) },
+                            shape = AppButtonShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("patient_booking_change_location_btn_${bk.id}")
+                        ) {
+                            Icon(Icons.Default.EditLocationAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(s.t("Change Service Location", "सेवा लोकेशन बदलें"))
                         }
                     }
                 }
@@ -2770,6 +2855,12 @@ private fun PatientProfileTab(
                     }
                 }
             }
+        }
+
+        item {
+            AccountSecurityLinkingCard(
+                onMessage = onMessage
+            )
         }
 
         item {

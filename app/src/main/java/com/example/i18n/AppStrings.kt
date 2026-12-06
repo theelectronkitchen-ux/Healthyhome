@@ -40,8 +40,8 @@ data class BilingualStrings(
     )
     val iAmNurse get() = t("I am a Nurse / Caregiver", "मैं नर्स / केयरगिवर हूँ")
     val nurseSubtitle get() = t(
-        "Register as ANM, GNM, B.Sc Nursing, Attendant, Physiotherapist or GDS",
-        "ANM, GNM, B.Sc नर्सिंग, अटेंडेंट, फिजियोथेरेपिस्ट या GDS के रूप में पंजीकरण करें"
+        "Register as ANM, GNM, B.Sc Nursing, GDA, Attendant, Physiotherapist or GDS",
+        "ANM, GNM, B.Sc नर्सिंग, GDA, अटेंडेंट, फिजियोथेरेपिस्ट या GDS के रूप में पंजीकरण करें"
     )
     val continueWithGoogle get() = t("Continue with Google", "Google के साथ जारी रखें")
     val signingIn get() = t("Signing in...", "साइन इन हो रहा है...")
@@ -139,8 +139,8 @@ data class BilingualStrings(
 
     // New Module Labels
     val verifyMapsLink get() = t("Verify Maps Coordinates", "मैप्स लोकेशन सत्यापित करें")
-    val gpsGeofenceTitle get() = t("30m GPS Attendance Geofence", "30 मीटर GPS उपस्थिति जियोफेंस")
-    val checkGpsAndCheckIn get() = t("Verify 30m GPS & Auto Check-In", "30m GPS जांच व ऑटो चेक-इन")
+    val gpsGeofenceTitle get() = t("100m GPS Attendance Geofence", "100 मीटर GPS उपस्थिति जियोफेंस")
+    val checkGpsAndCheckIn get() = t("Verify 100m GPS & Check In", "100m GPS जांचें और चेक-इन करें")
     val requestGpsException get() = t("Request Admin GPS Exception", "एडमिन GPS अपवाद अनुरोध")
     val navigateMaps get() = t("Navigate via Google Maps", "गूगल मैप्स नेविगेशन")
     val payViaUpiApp get() = t("Pay via UPI App", "UPI ऐप से भुगतान करें")

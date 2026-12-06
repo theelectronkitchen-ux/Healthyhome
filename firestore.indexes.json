@@ -25,6 +25,38 @@
       ]
     },
     {
+      "collectionGroup": "duty_assignments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "nurseUid", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "geofence_events",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "nurseUid", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "duty_break_requests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "nurseUid", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "booking_location_changes",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "patientUid", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "conversations",
       "queryScope": "COLLECTION",
       "fields": [
