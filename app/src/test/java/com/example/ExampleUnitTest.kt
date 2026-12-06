@@ -674,4 +674,20 @@ class ExampleUnitTest {
         assertEquals("", defaults.upiQrStoragePath)
         assertEquals(CompanyDefaults.DEFAULT_UPI_ID, defaults.upiId)
     }
+
+    @Test
+    fun paymentProofValidation_allowsUtrOrScreenshotAndAlwaysAllowsCash() {
+        // UPI with valid UTR only -> valid
+        assertEquals(null, UpiPaymentHelper.validatePaymentProofInput("UPI", "412345678901", hasScreenshot = false))
+        // UPI with payment screenshot only (empty UTR) -> valid
+        assertEquals(null, UpiPaymentHelper.validatePaymentProofInput("UPI", "", hasScreenshot = true))
+        // UPI with both UTR and screenshot -> valid
+        assertEquals(null, UpiPaymentHelper.validatePaymentProofInput("UPI", "412345678901", hasScreenshot = true))
+        // UPI with neither UTR nor screenshot -> rejected
+        assertTrue(UpiPaymentHelper.validatePaymentProofInput("UPI", "", hasScreenshot = false) != null)
+        // UPI with short invalid UTR and no screenshot -> rejected
+        assertTrue(UpiPaymentHelper.validatePaymentProofInput("UPI", "123", hasScreenshot = false) != null)
+        // Cash with empty UTR/screenshot -> valid
+        assertEquals(null, UpiPaymentHelper.validatePaymentProofInput("CASH", "", hasScreenshot = false))
+    }
 }

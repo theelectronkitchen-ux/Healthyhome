@@ -1225,13 +1225,13 @@ class HealthcareRepository(
             val cleanScreenshot = screenshotBase64.take(180_000)
             val cleanNotes = notes.trim().take(400)
 
-            if (method == "UPI") {
-                val alnumLen = cleanRef.count { it.isLetterOrDigit() }
-                if (alnumLen < 6) {
-                    return Result.failure(
-                        IllegalArgumentException("Please enter a valid UPI UTR / transaction reference (at least 6 characters).")
-                    )
-                }
+            val validationError = com.example.data.util.UpiPaymentHelper.validatePaymentProofInput(
+                paymentMethod = method,
+                upiReference = cleanRef,
+                hasScreenshot = cleanScreenshot.isNotBlank()
+            )
+            if (validationError != null) {
+                return Result.failure(IllegalArgumentException(validationError))
             }
 
             val bookingDocRef = db.collection("bookings").document(bookingId)
@@ -1240,7 +1240,7 @@ class HealthcareRepository(
                 if (!snap.exists()) {
                     throw IllegalStateException("Booking record not found.")
                 }
-                val ownerUid = snap.getString("patientUserId").orEmpty()
+                val ownerUid = snap.getString("userId").orEmpty()
                 if (ownerUid != uid) {
                     throw IllegalStateException("You are not authorized to submit payment for this booking.")
                 }
@@ -1256,6 +1256,7 @@ class HealthcareRepository(
                 if (
                     existingPaymentStatus == "PENDING_VERIFICATION" &&
                     method == "UPI" &&
+                    cleanRef.isNotBlank() &&
                     existingUtr.equals(cleanRef, ignoreCase = true) &&
                     cleanScreenshot.isBlank()
                 ) {

@@ -38,10 +38,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -86,6 +90,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -464,10 +469,14 @@ fun PatientDashboardScreen(
         )
     }
 
-    // Direct In-App UPI App Payment & Cash Proof Dialog (Admin Verified — NEVER auto-marked PAID client-side)
+    // Clean 2-Step QR / UPI / Cash Payment & Proof Dialog (Admin Verified — NEVER auto-marked PAID client-side)
     paymentTargetBooking?.let { booking ->
         val alreadyPaid = booking.paymentStatus == "PAID"
+        val clipboardManager = LocalClipboardManager.current
         var method by remember(booking.id) { mutableStateOf(booking.paymentMethod.ifBlank { "UPI" }) }
+        var paymentStep by remember(booking.id) {
+            mutableIntStateOf(if (booking.upiReference.isNotBlank()) 1 else 0)
+        }
         var upiRef by remember(booking.id) { mutableStateOf(booking.upiReference) }
         var notes by remember(booking.id) { mutableStateOf("") }
         var screenshotB64 by remember(booking.id) { mutableStateOf("") }
@@ -476,6 +485,7 @@ fun PatientDashboardScreen(
         var upiResultBanner by remember(booking.id) { mutableStateOf<String?>(null) }
         var upiOutcome by remember(booking.id) { mutableStateOf<UpiOutcomeStatus?>(null) }
         var submittingProof by remember(booking.id) { mutableStateOf(false) }
+        var submitError by remember(booking.id) { mutableStateOf<String?>(null) }
 
         val upiPaymentLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.StartActivityForResult()
@@ -486,26 +496,29 @@ fun PatientDashboardScreen(
             if (parsed.bestReference.isNotBlank()) {
                 upiRef = parsed.bestReference
             }
+            if (parsed.outcomeStatus == UpiOutcomeStatus.SUCCESS || parsed.outcomeStatus == UpiOutcomeStatus.PENDING) {
+                paymentStep = 1
+            }
             upiResultBanner = when (parsed.outcomeStatus) {
                 UpiOutcomeStatus.SUCCESS -> s.t(
-                    "UPI app ($appLabel) reported SUCCESS${if (parsed.bestReference.isNotBlank()) " (Ref: ${parsed.bestReference})" else ""}. Payment is NOT yet marked Paid — tap Submit below so Admin can verify and confirm your receipt.",
-                    "$appLabel ने भुगतान सफल बताया${if (parsed.bestReference.isNotBlank()) " (Ref: ${parsed.bestReference})" else ""}। अभी यह 'Paid' नहीं हुआ है — एडमिन सत्यापन के लिए नीचे जमा करें।"
+                    "UPI app ($appLabel) reported SUCCESS${if (parsed.bestReference.isNotBlank()) " (Ref: ${parsed.bestReference})" else ""}. Confirm UTR or attach screenshot below so Admin can verify.",
+                    "$appLabel ने भुगतान सफल बताया${if (parsed.bestReference.isNotBlank()) " (Ref: ${parsed.bestReference})" else ""}। एडमिन सत्यापन के लिए नीचे UTR या स्क्रीनशॉट जमा करें।"
                 )
                 UpiOutcomeStatus.PENDING -> s.t(
-                    "Payment is PENDING / SUBMITTED in $appLabel. Do not pay twice — check your UPI history first, then submit your UTR below for Admin verification.",
-                    "$appLabel में भुगतान लंबित (Pending) है। दोबारा भुगतान न करें — पहले UPI हिस्ट्री जाँचें और नीचे UTR जमा करें।"
+                    "Payment is PENDING in $appLabel. Do not pay twice — verify in your UPI app and submit UTR or screenshot below.",
+                    "$appLabel में भुगतान लंबित (Pending) है। दोबारा भुगतान न करें — नीचे UTR या स्क्रीनशॉट जमा करें।"
                 )
                 UpiOutcomeStatus.FAILURE -> s.t(
-                    "Payment FAILED in $appLabel${if (parsed.responseCode.isNotBlank()) " (Code: ${parsed.responseCode})" else ""}. Some UPI apps restrict direct deep-link transfers to non-gateway VPAs — try another UPI app or tap 'Copy UPI ID' to pay directly and enter the UTR below.",
-                    "$appLabel में भुगतान विफल रहा। कुछ UPI ऐप सीधे लिंक भुगतान को सीमित करते हैं — दूसरा UPI ऐप आज़माएँ या 'UPI ID कॉपी' कर भुगतान करें और UTR दर्ज करें।"
+                    "Direct UPI intent failed in $appLabel${if (parsed.responseCode.isNotBlank()) " (Code: ${parsed.responseCode})" else ""}. Scan the QR code above or Save QR to Gallery to pay smoothly.",
+                    "$appLabel में सीधा UPI लिंक विफल रहा। आसानी से भुगतान के लिए ऊपर QR स्कैन करें या 'QR सेव' कर गैलरी से स्कैन करें।"
                 )
                 UpiOutcomeStatus.CANCELLED -> s.t(
-                    "Payment was cancelled in $appLabel. No money was submitted. You can retry anytime or switch to Cash.",
-                    "$appLabel में भुगतान रद्द किया गया। आप कभी भी पुनः प्रयास कर सकते हैं या नकद चुन सकते हैं।"
+                    "Payment was cancelled in $appLabel. You can scan the QR code or retry anytime.",
+                    "$appLabel में भुगतान रद्द किया गया। आप QR स्कैन करके कभी भी भुगतान कर सकते हैं।"
                 )
                 UpiOutcomeStatus.UNKNOWN -> s.t(
-                    "Returned from $appLabel without a clear payment status. Check your UPI app history before retrying. If debited, enter the 12-digit UTR below and tap Submit.",
-                    "$appLabel से स्पष्ट स्थिति प्राप्त नहीं हुई। दोबारा प्रयास करने से पहले UPI हिस्ट्री जाँचें। पैसे कटने पर 12 अंकों का UTR नीचे दर्ज करें।"
+                    "Returned from $appLabel. If debited, tap 'I Have Paid' and submit your UTR or payment screenshot.",
+                    "$appLabel से वापस आ गए। यदि पैसे कट गए हैं, तो आगे बढ़कर UTR या स्क्रीनशॉट जमा करें।"
                 )
             }
         }
@@ -545,8 +558,8 @@ fun PatientDashboardScreen(
                 .onFailure {
                     viewModel.showToast(
                         s.t(
-                            "No compatible UPI app found on this device. Install Google Pay, PhonePe, Paytm, or BHIM.",
-                            "इस फ़ोन में कोई UPI ऐप नहीं मिला। कृपया Google Pay, PhonePe, Paytm या BHIM इंस्टॉल करें।"
+                            "No UPI app opened automatically. Please scan or save the QR code above and submit your proof.",
+                            "कोई UPI ऐप अपने-आप नहीं खुला। कृपया ऊपर QR स्कैन या सेव करके भुगतान करें।"
                         )
                     )
                 }
@@ -561,20 +574,75 @@ fun PatientDashboardScreen(
                     res.onSuccess {
                         screenshotB64 = it.previewBase64
                         screenshotName = it.fileName
-                    }.onFailure { viewModel.showToast(it.localizedMessage ?: "Failed to attach screenshot") }
+                        submitError = null
+                    }.onFailure {
+                        val msg = it.localizedMessage ?: "Failed to attach screenshot"
+                        submitError = msg
+                        viewModel.showToast(msg)
+                    }
                 }
             }
         }
 
+        fun submitProofNow() {
+            if (submittingProof || isBusy) return
+            val validationError = UpiPaymentHelper.validatePaymentProofInput(
+                paymentMethod = method,
+                upiReference = upiRef,
+                hasScreenshot = screenshotB64.isNotBlank()
+            )
+            if (validationError != null) {
+                submitError = validationError
+                viewModel.showToast(validationError)
+                return
+            }
+            submitError = null
+            submittingProof = true
+            viewModel.submitPaymentProof(
+                bookingId = booking.id,
+                paymentMethod = method,
+                upiReference = upiRef,
+                screenshotBase64 = screenshotB64,
+                notes = notes,
+                onError = { errMsg ->
+                    submittingProof = false
+                    submitError = errMsg
+                },
+                onDone = {
+                    submittingProof = false
+                    submitError = null
+                    paymentTargetBooking = null
+                }
+            )
+        }
+
         val paymentOptions = listOf(
-            "UPI" to s.t("UPI — Pay Directly via UPI App", "UPI — सीधे UPI ऐप से भुगतान"),
+            "UPI" to s.t("UPI — Scan QR or UPI App", "UPI — QR स्कैन या UPI ऐप"),
             "CASH" to s.t("Cash Payment", "नकद भुगतान (Cash)")
         )
         val currentPaymentLabel = paymentOptions.firstOrNull { it.first == method }?.second ?: paymentOptions.first().second
+        val hasOfficialQr = companySettings.upiQrImageUrl.isNotBlank()
+        val isUpiStep1 = !alreadyPaid && method == "UPI" && paymentStep == 0
 
         AlertDialog(
             onDismissRequest = { if (!submittingProof) paymentTargetBooking = null },
-            title = { Text(s.t("Pay for ${booking.bookingCode}", "${booking.bookingCode} का भुगतान")) },
+            shape = RoundedCornerShape(22.dp),
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = s.t("Pay for ${booking.bookingCode}", "${booking.bookingCode} का भुगतान"),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${booking.serviceName} • ₹${booking.finalAmount}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -597,41 +665,99 @@ fun PatientDashboardScreen(
                             )
                         }
                     } else {
-                        DropdownField(
-                            label = s.t("Payment Mode", "भुगतान माध्यम"),
-                            selected = currentPaymentLabel,
-                            options = paymentOptions.map { it.second },
-                            onSelect = { chosen ->
-                                method = paymentOptions.firstOrNull { it.second == chosen }?.first ?: "UPI"
-                            },
-                            testTag = "payment_dialog_method_dropdown"
-                        )
-
                         if (method == "UPI") {
-                            if (companySettings.upiQrImageUrl.isNotBlank()) {
+                            // Clean 2-Step Indicator Chips (Tap to switch smoothly between Pay & Confirm Proof)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = paymentStep == 0,
+                                    onClick = { if (!submittingProof) paymentStep = 0 },
+                                    label = {
+                                        Text(
+                                            text = s.t("1. Scan & Pay", "1. QR / भुगतान"),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("payment_step_1_chip")
+                                )
+                                FilterChip(
+                                    selected = paymentStep == 1,
+                                    onClick = { if (!submittingProof) paymentStep = 1 },
+                                    label = {
+                                        Text(
+                                            text = s.t("2. Confirm Proof", "2. प्रमाण जमा"),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("payment_step_2_chip")
+                                )
+                            }
+                        }
+
+                        if (method == "CASH" || paymentStep == 0) {
+                            DropdownField(
+                                label = s.t("Payment Mode", "भुगतान माध्यम"),
+                                selected = currentPaymentLabel,
+                                options = paymentOptions.map { it.second },
+                                onSelect = { chosen ->
+                                    method = paymentOptions.firstOrNull { it.second == chosen }?.first ?: "UPI"
+                                    submitError = null
+                                    paymentStep = 0
+                                },
+                                testTag = "payment_dialog_method_dropdown"
+                            )
+                        }
+
+                        if (method == "UPI" && paymentStep == 0) {
+                            // STEP 1: Clean QR-first experience (no bulky "no UPI apps" box when QR is configured)
+                            if (hasOfficialQr) {
                                 OfficialPaymentQrCard(
                                     companySettings = companySettings,
                                     onMessage = viewModel::showToast,
                                     amountInr = booking.finalAmount,
                                     compact = true
                                 )
-                            }
-
-                            DirectUpiAppChooserPanel(
-                                upiId = companySettings.upiId,
-                                payeeName = companySettings.upiPayeeName,
-                                amountInr = booking.finalAmount,
-                                onSelectApp = { app -> launchDirectUpi(app) },
-                                onOpenSystemUpiChooser = { launchDirectUpi(null) },
-                                onCopyUpiId = {
-                                    viewModel.showToast(
-                                        s.t(
-                                            "UPI ID copied (${companySettings.upiId}). Pay ₹${booking.finalAmount} in your UPI app and enter the UTR below.",
-                                            "UPI ID कॉपी हो गई (${companySettings.upiId})। अपने UPI ऐप से ₹${booking.finalAmount} भुगतान कर नीचे UTR दर्ज करें।"
-                                        )
+                                OutlinedButton(
+                                    onClick = { launchDirectUpi(null) },
+                                    shape = AppButtonShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("payment_open_upi_app_optional_button")
+                                ) {
+                                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = s.t("Or Open UPI App Directly", "या सीधे UPI ऐप खोलें"),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                            )
+                            } else {
+                                DirectUpiAppChooserPanel(
+                                    upiId = companySettings.upiId,
+                                    payeeName = companySettings.upiPayeeName,
+                                    amountInr = booking.finalAmount,
+                                    onSelectApp = { app -> launchDirectUpi(app) },
+                                    onOpenSystemUpiChooser = { launchDirectUpi(null) },
+                                    onCopyUpiId = {
+                                        viewModel.showToast(
+                                            s.t(
+                                                "UPI ID copied (${companySettings.upiId}). Pay ₹${booking.finalAmount} and tap 'I Have Paid'.",
+                                                "UPI ID कॉपी हो गई (${companySettings.upiId})। ₹${booking.finalAmount} भुगतान कर आगे बढ़ें।"
+                                            )
+                                        )
+                                    }
+                                )
+                            }
 
                             if (upiResultBanner != null) {
                                 val bannerBg = when (upiOutcome) {
@@ -661,36 +787,174 @@ fun PatientDashboardScreen(
                                     )
                                 }
                             }
-
-                            OutlinedTextField(
-                                value = upiRef,
-                                onValueChange = { upiRef = it },
-                                label = { Text(s.t("UPI Transaction / UTR Reference *", "UPI ट्रांज़ैक्शन / UTR नंबर *")) },
-                                placeholder = { Text(s.t("Enter 12-digit UTR / Ref after UPI payment", "UPI भुगतान के बाद 12 अंकों का UTR दर्ज करें")) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("upi_reference_input")
-                            )
-
-                            OutlinedButton(
-                                onClick = {
-                                    screenshotPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
+                        } else if (method == "UPI" && paymentStep == 1) {
+                            // STEP 2: Focused, uncluttered Confirmation Proof Form (UTR OR Screenshot)
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    if (screenshotName.isBlank()) s.t("Attach Payment Screenshot (Optional)", "भुगतान स्क्रीनशॉट संलग्न करें (वैकल्पिक)")
-                                    else "Attached: $screenshotName",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = s.t(
+                                        "Submit either your 12-digit UTR number OR your payment screenshot (or both). Admin will verify and mark your invoice Paid.",
+                                        "अपना 12 अंकों का UTR नंबर या भुगतान का स्क्रीनशॉट (या दोनों) जमा करें। एडमिन सत्यापन के बाद इनवॉइस 'Paid' हो जाएगा।"
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(10.dp)
                                 )
                             }
+
+                            if (upiResultBanner != null) {
+                                val bannerBg = when (upiOutcome) {
+                                    UpiOutcomeStatus.FAILURE -> MaterialTheme.colorScheme.errorContainer
+                                    UpiOutcomeStatus.PENDING -> MaterialTheme.colorScheme.tertiaryContainer
+                                    else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                }
+                                val bannerFg = when (upiOutcome) {
+                                    UpiOutcomeStatus.FAILURE -> MaterialTheme.colorScheme.onErrorContainer
+                                    UpiOutcomeStatus.PENDING -> MaterialTheme.colorScheme.onTertiaryContainer
+                                    else -> MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                                Surface(
+                                    color = bannerBg,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("upi_result_status_banner")
+                                ) {
+                                    Text(
+                                        text = upiResultBanner!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = bannerFg,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = upiRef,
+                                onValueChange = {
+                                    upiRef = it
+                                    submitError = null
+                                },
+                                label = { Text(s.t("UPI UTR / Transaction ID", "UPI UTR / ट्रांज़ैक्शन नंबर")) },
+                                placeholder = { Text(s.t("e.g. 412345678901 (optional if screenshot attached)", "जैसे 412345678901 (या स्क्रीनशॉट लगाएँ)")) },
+                                singleLine = true,
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = {
+                                            val clip = clipboardManager.getText()?.text?.trim().orEmpty()
+                                            if (clip.isNotBlank()) {
+                                                upiRef = clip.take(60)
+                                                submitError = null
+                                            } else {
+                                                viewModel.showToast(s.t("Clipboard is empty", "क्लिपबोर्ड खाली है"))
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("paste_utr_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentPaste,
+                                            contentDescription = "Paste UTR"
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("upi_reference_input")
+                            )
+
+                            Surface(
+                                color = if (screenshotB64.isNotBlank()) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (screenshotB64.isNotBlank()) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (screenshotB64.isNotBlank()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = s.t("Screenshot attached: $screenshotName", "स्क्रीनशॉट संलग्न: $screenshotName"),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    screenshotB64 = ""
+                                                    screenshotName = ""
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = "Remove screenshot",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            screenshotPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        shape = AppButtonShape,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("attach_payment_screenshot_button")
+                                    ) {
+                                        Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = if (screenshotB64.isBlank()) {
+                                                s.t("Attach Payment Screenshot", "भुगतान स्क्रीनशॉट चुनें")
+                                            } else {
+                                                s.t("Change Screenshot", "स्क्रीनशॉट बदलें")
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = notes,
+                                onValueChange = { notes = it },
+                                label = { Text(s.t("Payment Notes (Optional)", "भुगतान टिप्पणी (वैकल्पिक)")) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         } else {
+                            // CASH Payment Flow (Direct submit)
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 shape = RoundedCornerShape(12.dp),
@@ -705,61 +969,97 @@ fun PatientDashboardScreen(
                                     modifier = Modifier.padding(12.dp)
                                 )
                             }
+
+                            OutlinedTextField(
+                                value = notes,
+                                onValueChange = { notes = it },
+                                label = { Text(s.t("Payment Notes (Optional)", "भुगतान टिप्पणी (वैकल्पिक)")) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
 
-                        OutlinedTextField(
-                            value = notes,
-                            onValueChange = { notes = it },
-                            label = { Text(s.t("Payment Notes (Optional)", "भुगतान टिप्पणी (वैकल्पिक)")) },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (!submitError.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("payment_submit_error_banner")
+                            ) {
+                                Text(
+                                    text = submitError!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
                     }
                 }
             },
             confirmButton = {
                 if (!alreadyPaid) {
-                    Button(
-                        onClick = {
-                            if (submittingProof || isBusy) return@Button
-                            val cleanUtrAlnum = upiRef.trim().count { it.isLetterOrDigit() }
-                            if (method == "UPI" && cleanUtrAlnum < 6) {
-                                viewModel.showToast(
-                                    s.t(
-                                        "Complete UPI payment above and enter a valid UTR / transaction reference (at least 6 characters).",
-                                        "ऊपर UPI भुगतान पूरा करें और मान्य UTR / ट्रांज़ैक्शन नंबर (कम से कम 6 अक्षर) दर्ज करें।"
-                                    )
-                                )
-                            } else {
-                                submittingProof = true
-                                viewModel.submitPaymentProof(
-                                    bookingId = booking.id,
-                                    paymentMethod = method,
-                                    upiReference = upiRef,
-                                    screenshotBase64 = screenshotB64,
-                                    notes = notes
-                                ) {
-                                    submittingProof = false
-                                    paymentTargetBooking = null
-                                }
-                            }
-                        },
-                        enabled = !isBusy && !submittingProof,
-                        modifier = Modifier.testTag("submit_payment_proof_button")
-                    ) {
-                        if (isBusy || submittingProof) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                            Spacer(Modifier.width(6.dp))
+                    if (isUpiStep1) {
+                        Button(
+                            onClick = {
+                                submitError = null
+                                paymentStep = 1
+                            },
+                            shape = AppButtonShape,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("payment_i_have_paid_button")
+                        ) {
+                            Text(
+                                text = s.t("I Have Paid →", "भुगतान कर दिया →"),
+                                maxLines = 1
+                            )
                         }
-                        Text(s.submit)
+                    } else {
+                        Button(
+                            onClick = { submitProofNow() },
+                            enabled = !isBusy && !submittingProof,
+                            shape = AppButtonShape,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("submit_payment_proof_button")
+                        ) {
+                            if (isBusy || submittingProof) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(s.t("Submitting...", "जमा हो रहा है..."), maxLines = 1)
+                            } else {
+                                Text(
+                                    text = if (method == "CASH") s.t("Submit Cash", "नकद जमा करें") else s.t("Submit Payment", "भुगतान जमा करें"),
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = { if (!submittingProof) paymentTargetBooking = null },
-                    enabled = !submittingProof
-                ) { Text(if (alreadyPaid) s.t("Close", "बंद करें") else s.cancel) }
+                if (!alreadyPaid && method == "UPI" && paymentStep == 1) {
+                    TextButton(
+                        onClick = {
+                            if (!submittingProof) {
+                                submitError = null
+                                paymentStep = 0
+                            }
+                        },
+                        enabled = !submittingProof
+                    ) { Text(s.t("← Back to QR", "← QR देखें")) }
+                } else {
+                    TextButton(
+                        onClick = { if (!submittingProof) paymentTargetBooking = null },
+                        enabled = !submittingProof
+                    ) { Text(if (alreadyPaid) s.t("Close", "बंद करें") else s.cancel) }
+                }
             }
         )
     }

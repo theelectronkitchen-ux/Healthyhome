@@ -111,6 +111,32 @@ object UpiPaymentHelper {
         return String.format(Locale.US, "%.2f", amountInr.toDouble())
     }
 
+    /**
+     * Validates patient payment proof before submission.
+     * For UPI, allows either a valid UTR / transaction reference (6+ alphanumeric chars)
+     * OR an attached payment screenshot (or both) so patients are never blocked when a UTR is hard to locate.
+     */
+    fun validatePaymentProofInput(
+        paymentMethod: String,
+        upiReference: String,
+        hasScreenshot: Boolean
+    ): String? {
+        if (!paymentMethod.equals("UPI", ignoreCase = true)) {
+            return null
+        }
+        val cleanRef = upiReference.trim()
+        val alnumLen = cleanRef.count { it.isLetterOrDigit() }
+        val hasValidUtr = alnumLen >= 6
+        if (!hasValidUtr && !hasScreenshot) {
+            return if (cleanRef.isNotBlank()) {
+                "Enter a valid UPI UTR / Reference (at least 6 characters) or attach your payment screenshot."
+            } else {
+                "Enter your 12-digit UPI UTR number OR attach a payment screenshot to submit."
+            }
+        }
+        return null
+    }
+
     fun buildUpiPaymentUri(
         upiId: String,
         payeeName: String,

@@ -553,8 +553,10 @@ class HealthyHomeViewModel(
         upiReference: String,
         screenshotBase64: String,
         notes: String,
+        onError: (String) -> Unit = {},
         onDone: () -> Unit
     ) {
+        if (_busy.value) return
         viewModelScope.launch {
             _busy.value = true
             val res = repository.patientSubmitPaymentProof(
@@ -562,10 +564,12 @@ class HealthyHomeViewModel(
             )
             _busy.value = false
             res.onSuccess {
-                _toastMessage.value = "Payment submitted (Pending Admin Verification)"
+                _toastMessage.value = "Payment submitted! Status: Pending Admin Verification"
                 onDone()
-            }.onFailure {
-                _toastMessage.value = it.localizedMessage ?: "Failed to submit payment proof"
+            }.onFailure { err ->
+                val message = err.localizedMessage ?: "Failed to submit payment proof. Please try again."
+                _toastMessage.value = message
+                onError(message)
             }
         }
     }
