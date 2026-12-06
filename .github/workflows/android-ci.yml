@@ -74,11 +74,74 @@ jobs:
             exit 1
           fi
 
+      - name: Configure Google Maven Central Mirror (Prevent HTTP 429)
+        run: |
+          cat << 'EOF' > /tmp/ci-maven-mirror.gradle.kts
+          beforeSettings {
+            pluginManagement {
+              repositories {
+                google {
+                  content {
+                    includeGroupByRegex("com\\.android.*")
+                    includeGroupByRegex("com\\.google.*")
+                    includeGroupByRegex("androidx.*")
+                  }
+                }
+                maven {
+                  name = "GoogleMavenCentralMirror"
+                  url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                }
+                maven {
+                  name = "GoogleMavenCentralMirrorEu"
+                  url = uri("https://maven-central-eu.storage-download.googleapis.com/maven2/")
+                }
+              }
+            }
+            dependencyResolutionManagement {
+              repositories {
+                google()
+                maven {
+                  name = "GoogleMavenCentralMirror"
+                  url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                }
+                maven {
+                  name = "GoogleMavenCentralMirrorEu"
+                  url = uri("https://maven-central-eu.storage-download.googleapis.com/maven2/")
+                }
+              }
+            }
+          }
+          EOF
+
       - name: Compile & Run Unit Tests
-        run: gradle :app:compileDebugKotlin :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --no-daemon
+        run: |
+          GRADLE_NET_OPTS="--init-script /tmp/ci-maven-mirror.gradle.kts -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000 --max-workers=2 --no-daemon"
+          for attempt in 1 2 3; do
+            echo "=== Compile & Unit Test Attempt $attempt/3 ==="
+            if gradle :app:compileDebugKotlin :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" $GRADLE_NET_OPTS; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Transient Gradle/network error detected. Waiting 15s before retry..."
+              sleep 15
+            fi
+          done
+          exit 1
 
       - name: Assemble Debug APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: |
+          GRADLE_NET_OPTS="--init-script /tmp/ci-maven-mirror.gradle.kts -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000 --max-workers=2 --no-daemon"
+          for attempt in 1 2 3; do
+            echo "=== Assemble Debug APK Attempt $attempt/3 ==="
+            if gradle :app:assembleDebug $GRADLE_NET_OPTS; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Transient Gradle/network error detected. Waiting 15s before retry..."
+              sleep 15
+            fi
+          done
+          exit 1
 
       - name: Prepare Debug APK File
         run: |
@@ -120,7 +183,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
         run: |
           echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > my-upload-key.jks
-          gradle :app:assembleRelease --no-daemon
+          gradle :app:assembleRelease --init-script /tmp/ci-maven-mirror.gradle.kts -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000 --max-workers=2 --no-daemon
           REL_APK=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)
           cp "$REL_APK" release-apks/HealthyHome.apk
           ls -lh release-apks/HealthyHome.apk
